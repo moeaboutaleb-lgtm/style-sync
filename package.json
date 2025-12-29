@@ -18,6 +18,7 @@
     "expo:static:build": "node scripts/build.js",
     "server:build": "esbuild server/index.ts --platform=node --packages=external --bundle --format=esm --outdir=server_dist",
     "server:prod": "NODE_ENV=production node server_dist/index.js",
+    "start:with-metro": "node scripts/start-with-metro.js",
     "db:push": "drizzle-kit push",
     "check:env": "node scripts/check-env.js",
     "lint": "npx expo lint",

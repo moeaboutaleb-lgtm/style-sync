@@ -184,9 +184,8 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
       runtimeVersion: {
         policy: "sdkVersion",
       },
-      // Note: For Expo Go to work, you need Metro bundler running
-      // or pre-built static bundles. This manifest allows Expo Go to connect,
-      // but bundles must be served separately.
+      // Bundle URL for Expo Go
+      bundleUrl: `${baseUrl}/index.bundle?platform=${platform}&dev=true&hot=false`,
     };
 
     res.setHeader("expo-protocol-version", "1");
@@ -231,6 +230,74 @@ function serveLandingPage({
   res.status(200).send(html);
 }
 
+async function serveBundle(platform: string, req: Request, res: Response) {
+  // First, try to proxy to Metro if it's running (for development)
+  const metroUrl = process.env.METRO_URL || "http://localhost:8081";
+  const bundleUrl = `${metroUrl}/index.bundle?platform=${platform}&dev=false&hot=false&minify=true`;
+  
+  try {
+    const fetch = (await import("node-fetch")).default;
+    const response = await fetch(bundleUrl);
+    if (response.ok) {
+      const bundle = await response.text();
+      res.setHeader("content-type", "application/javascript");
+      return res.send(bundle);
+    }
+  } catch (error) {
+    // Metro not running, try static bundles
+    log(`Metro not available at ${metroUrl}, trying static bundles...`);
+  }
+
+  // Try to serve static bundle if it exists
+  const staticBundlePath = path.resolve(
+    process.cwd(),
+    "static-build",
+    platform,
+    "bundle.js",
+  );
+
+  if (fs.existsSync(staticBundlePath)) {
+    res.setHeader("content-type", "application/javascript");
+    const bundle = fs.readFileSync(staticBundlePath, "utf-8");
+    return res.send(bundle);
+  }
+
+  // Try to find bundle in static-build with timestamp
+  const staticBuildDir = path.resolve(process.cwd(), "static-build");
+  if (fs.existsSync(staticBuildDir)) {
+    const dirs = fs.readdirSync(staticBuildDir, { withFileTypes: true })
+      .filter(dirent => dirent.isDirectory())
+      .map(dirent => dirent.name)
+      .sort()
+      .reverse(); // Get most recent first
+
+    for (const dir of dirs) {
+      const bundlePath = path.resolve(
+        staticBuildDir,
+        dir,
+        "_expo",
+        "static",
+        "js",
+        platform,
+        "bundle.js",
+      );
+      if (fs.existsSync(bundlePath)) {
+        res.setHeader("content-type", "application/javascript");
+        const bundle = fs.readFileSync(bundlePath, "utf-8");
+        return res.send(bundle);
+      }
+    }
+  }
+
+  // If no static bundle, return error
+  return res.status(404).json({
+    error: "Bundle not found",
+    message: "No static bundle available and Metro bundler is not running. Please build the app first using 'npm run expo:static:build' or run Metro bundler.",
+    platform,
+    metroUrl,
+  });
+}
+
 function configureExpoAndLanding(app: express.Application) {
   const templatePath = path.resolve(
     process.cwd(),
@@ -242,6 +309,15 @@ function configureExpoAndLanding(app: express.Application) {
   const appName = getAppName();
 
   log("Serving static Expo files with dynamic manifest routing");
+
+  // Bundle endpoint for Expo Go
+  app.get("/index.bundle", async (req: Request, res: Response) => {
+    const platform = req.query.platform as string || req.header("expo-platform") || "ios";
+    if (platform === "ios" || platform === "android") {
+      return await serveBundle(platform, req, res);
+    }
+    return res.status(400).json({ error: "Invalid platform" });
+  });
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith("/api")) {
@@ -273,6 +349,7 @@ function configureExpoAndLanding(app: express.Application) {
   app.use(express.static(path.resolve(process.cwd(), "static-build")));
 
   log("Expo routing: Checking expo-platform header on / and /manifest");
+  log("Bundle endpoint: /index.bundle?platform=ios|android");
 }
 
 function setupErrorHandler(app: express.Application) {
