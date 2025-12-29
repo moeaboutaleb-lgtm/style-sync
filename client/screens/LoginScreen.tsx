@@ -6,11 +6,12 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  TextInput,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useState } from "react";
 import { useNavigation, CommonActions } from "@react-navigation/native";
-import { loginWithBrowser } from "../lib/authClient";
+import { signIn, signUp } from "../lib/authClient";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "@/hooks/useTheme";
 import * as Haptics from "expo-haptics";
@@ -29,6 +30,10 @@ const triggerNotification = (type: Haptics.NotificationFeedbackType) => {
 
 export default function LoginScreen() {
   const [isLoading, setIsLoading] = useState(false);
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const navigation = useNavigation();
   const { fullTheme, isDark } = useTheme();
 
@@ -49,26 +54,89 @@ export default function LoginScreen() {
 
   const cardShadow = isDark ? {} : fullTheme.shadows.md;
 
-  const handleLogin = async () => {
+  const handleAuth = async () => {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:57',message:'handleAuth entry',data:{isSignUp,emailLength:email.length,passwordLength:password.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+    // #endregion
+    // Validate inputs
+    if (!email.trim()) {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:61',message:'Validation failed - no email',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+      // #endregion
+      Alert.alert("Error", "Please enter your email address.");
+      return;
+    }
+    if (!password.trim()) {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:65',message:'Validation failed - no password',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+      // #endregion
+      Alert.alert("Error", "Please enter your password.");
+      return;
+    }
+    if (password.length < 6) {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:69',message:'Validation failed - password too short',data:{passwordLength:password.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+      // #endregion
+      Alert.alert("Error", "Password must be at least 6 characters long.");
+      return;
+    }
+
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     setIsLoading(true);
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:75',message:'Before auth API call',data:{isSignUp,email:email.trim().substring(0,20)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+    // #endregion
     try {
-      const result = await loginWithBrowser();
+      const result = isSignUp
+        ? await signUp(email.trim(), password)
+        : await signIn(email.trim(), password);
+
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:79',message:'Auth API result received',data:{success:result.success,hasError:!!result.error,errorMessage:result.error},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+      // #endregion
 
       if (result.success) {
         triggerNotification(Haptics.NotificationFeedbackType.Success);
-        navigation.dispatch(
-          CommonActions.reset({
-            index: 0,
-            routes: [{ name: "Main" }],
-          })
-        );
+        if (isSignUp) {
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:86',message:'Sign up success',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+          // #endregion
+          Alert.alert(
+            "Account Created",
+            "Your account has been created successfully!",
+            [
+              {
+                text: "OK",
+                onPress: () => setIsSignUp(false),
+              },
+            ]
+          );
+        } else {
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:95',message:'Sign in success - navigating',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+          // #endregion
+          navigation.dispatch(
+            CommonActions.reset({
+              index: 0,
+              routes: [{ name: "Main" }],
+            })
+          );
+        }
       } else {
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:105',message:'Auth failed',data:{error:result.error},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+        // #endregion
         triggerNotification(Haptics.NotificationFeedbackType.Error);
-        Alert.alert("Login Failed", result.error || "Please try again.");
+        Alert.alert(
+          isSignUp ? "Sign Up Failed" : "Login Failed",
+          result.error || "Please try again."
+        );
       }
     } catch (error) {
-      console.error("Login error:", error);
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:113',message:'Auth exception',data:{errorMessage:error instanceof Error ? error.message : String(error)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+      // #endregion
+      console.error("Auth error:", error);
       triggerNotification(Haptics.NotificationFeedbackType.Error);
       Alert.alert("Error", "An unexpected error occurred. Please try again.");
     } finally {
@@ -160,8 +228,76 @@ export default function LoginScreen() {
       </View>
 
       <View style={styles.bottomSection}>
+        <View
+          style={[
+            styles.formContainer,
+            {
+              backgroundColor: colors.cardBg,
+              borderColor: colors.cardBorder,
+              borderWidth: isDark ? 1 : 0,
+            },
+            cardShadow,
+          ]}
+        >
+          <TextInput
+            style={[
+              styles.input,
+              {
+                backgroundColor: isDark
+                  ? "rgba(255,255,255,0.05)"
+                  : fullTheme.colors.backgroundRoot,
+                color: colors.text,
+                borderColor: isDark ? colors.cardBorder : "transparent",
+              },
+            ]}
+            placeholder="Email"
+            placeholderTextColor={colors.textMuted}
+            value={email}
+            onChangeText={setEmail}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            textContentType="emailAddress"
+            editable={!isLoading}
+          />
+          <View style={styles.passwordContainer}>
+            <TextInput
+              style={[
+                styles.input,
+                styles.passwordInput,
+                {
+                  backgroundColor: isDark
+                    ? "rgba(255,255,255,0.05)"
+                    : fullTheme.colors.backgroundRoot,
+                  color: colors.text,
+                  borderColor: isDark ? colors.cardBorder : "transparent",
+                },
+              ]}
+              placeholder="Password"
+              placeholderTextColor={colors.textMuted}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType={isSignUp ? "newPassword" : "password"}
+              editable={!isLoading}
+            />
+            <Pressable
+              onPress={() => setShowPassword(!showPassword)}
+              style={styles.eyeButton}
+            >
+              <Ionicons
+                name={showPassword ? "eye-off-outline" : "eye-outline"}
+                size={20}
+                color={colors.textMuted}
+              />
+            </Pressable>
+          </View>
+        </View>
+
         <Pressable
-          onPress={handleLogin}
+          onPress={handleAuth}
           onPressIn={handlePressIn}
           disabled={isLoading}
           style={({ pressed }) => [{ opacity: pressed ? 0.9 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] }]}
@@ -194,7 +330,7 @@ export default function LoginScreen() {
                     { color: fullTheme.colors.textInverse },
                   ]}
                 >
-                  Sign In with Google
+                  {isSignUp ? "Create Account" : "Sign In"}
                 </Text>
                 <Ionicons
                   name="arrow-forward"
@@ -206,8 +342,24 @@ export default function LoginScreen() {
           </LinearGradient>
         </Pressable>
 
+        <Pressable
+          onPress={() => {
+            setIsSignUp(!isSignUp);
+            setPassword("");
+          }}
+          style={styles.toggleAuthButton}
+        >
+          <Text style={[styles.toggleAuthText, { color: colors.textSecondary }]}>
+            {isSignUp
+              ? "Already have an account? Sign In"
+              : "Don't have an account? Sign Up"}
+          </Text>
+        </Pressable>
+
         <Text style={[styles.footerText, { color: colors.textMuted }]}>
-          Sign in to access your wardrobe and start creating outfits
+          {isSignUp
+            ? "Create an account to access your wardrobe and start creating outfits"
+            : "Sign in to access your wardrobe and start creating outfits"}
         </Text>
       </View>
     </View>
@@ -311,5 +463,40 @@ const styles = StyleSheet.create({
     marginTop: 20,
     lineHeight: 20,
     letterSpacing: 0.1,
+  },
+  formContainer: {
+    width: "100%",
+    borderRadius: 24,
+    padding: 20,
+    gap: 16,
+    marginBottom: 20,
+  },
+  input: {
+    height: 56,
+    borderRadius: 16,
+    paddingHorizontal: 20,
+    fontSize: 16,
+    borderWidth: 1,
+  },
+  passwordContainer: {
+    position: "relative",
+  },
+  passwordInput: {
+    paddingRight: 50,
+  },
+  eyeButton: {
+    position: "absolute",
+    right: 16,
+    top: 18,
+    padding: 4,
+  },
+  toggleAuthButton: {
+    marginTop: 16,
+    paddingVertical: 8,
+  },
+  toggleAuthText: {
+    fontSize: 15,
+    textAlign: "center",
+    fontWeight: "500",
   },
 });

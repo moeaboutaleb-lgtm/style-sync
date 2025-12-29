@@ -123,8 +123,14 @@ export function getAuthClient(): AxiosInstance {
  * Sign up with email and password
  */
 export async function signUp(email: string, password: string, metadata?: { firstName?: string; lastName?: string }): Promise<{ success: boolean; error?: string }> {
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:125',message:'signUp entry',data:{email:email.substring(0,20),hasPassword:!!password,hasMetadata:!!metadata},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'F'})}).catch(()=>{});
+  // #endregion
   try {
     const supabase = getSupabaseClient();
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:129',message:'Before signUp call',data:{hasSupabaseClient:!!supabase},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'F'})}).catch(()=>{});
+    // #endregion
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
@@ -133,12 +139,22 @@ export async function signUp(email: string, password: string, metadata?: { first
       },
     });
 
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:137',message:'After signUp call',data:{hasError:!!error,errorMessage:error?.message,hasData:!!data,hasUser:!!data?.user,needsConfirmation:!!data?.user && !data?.session},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'F'})}).catch(()=>{});
+    // #endregion
+
     if (error) {
       return { success: false, error: error.message };
     }
 
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:143',message:'signUp success',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'F'})}).catch(()=>{});
+    // #endregion
     return { success: true };
   } catch (error) {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:147',message:'signUp exception',data:{errorMessage:error instanceof Error ? error.message : String(error)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'G'})}).catch(()=>{});
+    // #endregion
     return { success: false, error: error instanceof Error ? error.message : "Sign up failed" };
   }
 }
@@ -147,12 +163,22 @@ export async function signUp(email: string, password: string, metadata?: { first
  * Sign in with email and password
  */
 export async function signIn(email: string, password: string): Promise<{ success: boolean; error?: string }> {
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:149',message:'signIn entry',data:{email:email.substring(0,20),hasPassword:!!password},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+  // #endregion
   try {
     const supabase = getSupabaseClient();
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:153',message:'Before signInWithPassword call',data:{hasSupabaseClient:!!supabase},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+    // #endregion
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
+
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:159',message:'After signInWithPassword call',data:{hasError:!!error,errorMessage:error?.message,hasData:!!data,hasUser:!!data?.user},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+    // #endregion
 
     if (error) {
       return { success: false, error: error.message };
@@ -161,8 +187,14 @@ export async function signIn(email: string, password: string): Promise<{ success
     // Reset auth client to pick up new session
     authClient = null;
 
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:167',message:'signIn success',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+    // #endregion
     return { success: true };
   } catch (error) {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:171',message:'signIn exception',data:{errorMessage:error instanceof Error ? error.message : String(error)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+    // #endregion
     return { success: false, error: error instanceof Error ? error.message : "Sign in failed" };
   }
 }
