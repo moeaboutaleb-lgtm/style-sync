@@ -3,6 +3,7 @@ nixPkgs = ["nodejs", "python311", "python311Packages.pip"]
 
 [phases.install]
 cmds = [
+  "apt-get update && apt-get install -y libstdc++6 libgomp1 libgcc-s1 && rm -rf /var/lib/apt/lists/*",
   "python3 -m venv /app/.venv",
   "source /app/.venv/bin/activate && pip install --upgrade pip",
   "source /app/.venv/bin/activate && pip install -r requirements.txt"
