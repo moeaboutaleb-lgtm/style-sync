@@ -464,6 +464,7 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
         package: appJson.expo?.android?.package || "com.stylesync.app",
       },
       web: appJson.expo?.web || {},
+      sdkVersion: "54.0.0", // Required when runtimeVersion.policy is "sdkVersion"
       runtimeVersion: {
         policy: "sdkVersion",
       },
@@ -479,15 +480,18 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
           projectId: appJson.expo?.extra?.eas?.projectId,
         },
         expoClient: {
-          hostUri: `${host}/${platform}`,
+          hostUri: host, // Fixed: should be just host, not host/platform
         },
         expoGo: {
-          debuggerHost: `${host}/${platform}`,
+          debuggerHost: host, // Fixed: should be just host, not host/platform
           packagerOpts: {
             dev: false,
             strict: false,
           },
         },
+      },
+      updates: {
+        enabled: false, // Disable updates for Expo Go
       },
       createdAt: new Date().toISOString(),
     };
