@@ -100,6 +100,10 @@ export const isAuthenticated: RequestHandler = async (req, res, next) => {
     // Sync user to our database
     const dbUser = await syncUserToDatabase(supabaseUser);
 
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'supabaseAuth.ts:101',message:'User synced to database',data:{supabaseUserId:supabaseUser.id,dbUserId:dbUser.id,email:dbUser.email},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+    // #endregion
+
     // Attach user info to request
     (req as any).user = {
       id: dbUser.id,
@@ -114,6 +118,10 @@ export const isAuthenticated: RequestHandler = async (req, res, next) => {
         metadata: supabaseUser.user_metadata,
       },
     };
+
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'supabaseAuth.ts:117',message:'req.user.id set',data:{userId:(req as any).user.id,path:req.path},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+    // #endregion
 
     return next();
   } catch (error) {

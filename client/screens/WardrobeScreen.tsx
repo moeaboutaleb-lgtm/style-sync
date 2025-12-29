@@ -51,13 +51,31 @@ export default function WardrobeScreen() {
 
   const { data: items = [] } = useQuery({
     queryKey: ["/api/wardrobe"],
-    queryFn: async () => (await client.get("/api/wardrobe")).data,
+    queryFn: async () => {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'WardrobeScreen.tsx:52',message:'Fetching wardrobe',data:{isAuthenticated},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+      // #endregion
+      const result = (await client.get("/api/wardrobe")).data;
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'WardrobeScreen.tsx:55',message:'Wardrobe received',data:{itemCount:result?.length||0,itemIds:result?.map((i:any)=>i.id)||[]},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+      // #endregion
+      return result;
+    },
     enabled: isAuthenticated,
   });
 
   const { data: outfits = [] } = useQuery({
     queryKey: ["/api/outfits"],
-    queryFn: async () => (await client.get("/api/outfits")).data,
+    queryFn: async () => {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'WardrobeScreen.tsx:58',message:'Fetching outfits',data:{isAuthenticated},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+      // #endregion
+      const result = (await client.get("/api/outfits")).data;
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'WardrobeScreen.tsx:61',message:'Outfits received',data:{outfitCount:result?.length||0,outfitIds:result?.map((o:any)=>o.id)||[]},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+      // #endregion
+      return result;
+    },
     enabled: isAuthenticated,
   });
 

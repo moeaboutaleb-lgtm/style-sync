@@ -564,8 +564,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
     console.log(`[WARDROBE] Request started after auth`);
     try {
       const userId = req.user.id;
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:566',message:'Wardrobe API called',data:{userId,email:req.user.email},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+      // #endregion
       // Return full items including imageUrl so images display in UI
       const items = await storage.getAllClothingItems(userId);
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:569',message:'Wardrobe items fetched',data:{userId,itemCount:items.length,itemIds:items.map((i:any)=>i.id)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+      // #endregion
       console.log(`[WARDROBE] DB query done in ${Date.now() - startTime}ms, sending ${items.length} items...`);
       res.json(items);
       console.log(`[WARDROBE] Response sent in ${Date.now() - startTime}ms total`);
@@ -1318,10 +1324,16 @@ Respond ONLY with valid JSON in this exact format:
   app.get("/api/outfits", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.id;
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1320',message:'Outfits API called',data:{userId,email:req.user.email},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+      // #endregion
       const startDate = req.query.startDate ? new Date(req.query.startDate) : undefined;
       const endDate = req.query.endDate ? new Date(req.query.endDate) : undefined;
       
       const outfits = await storage.getSavedOutfits(userId, startDate, endDate);
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1324',message:'Outfits fetched',data:{userId,outfitCount:outfits.length,outfitIds:outfits.map((o:any)=>o.id)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+      // #endregion
       res.json(outfits);
     } catch (error) {
       console.error("Error fetching saved outfits:", error);
