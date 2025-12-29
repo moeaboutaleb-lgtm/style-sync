@@ -154,9 +154,46 @@ if (fs.existsSync(androidExpoDir)) {
   }
 }
 
+// Check specifically for JavaScript bundles (preferred for Expo Go)
+let hasIosJS = false;
+let hasAndroidJS = false;
+
+if (fs.existsSync(iosExpoDir)) {
+  const iosFiles = fs.readdirSync(iosExpoDir);
+  hasIosJS = iosFiles.some(f => (f.endsWith('.js') || f.includes('bundle')) && !f.endsWith('.hbc'));
+}
+
+if (fs.existsSync(androidExpoDir)) {
+  const androidFiles = fs.readdirSync(androidExpoDir);
+  hasAndroidJS = androidFiles.some(f => (f.endsWith('.js') || f.includes('bundle')) && !f.endsWith('.hbc'));
+}
+
+// Also check bundles directory
+if (fs.existsSync(bundlesDir)) {
+  const bundleFiles = fs.readdirSync(bundlesDir);
+  if (!hasIosJS && bundleFiles.some(f => f.startsWith('ios-') && (f.endsWith('.js') || f.endsWith('.bundle')) && !f.endsWith('.hbc'))) {
+    hasIosJS = true;
+  }
+  if (!hasAndroidJS && bundleFiles.some(f => f.startsWith('android-') && (f.endsWith('.js') || f.endsWith('.bundle')) && !f.endsWith('.hbc'))) {
+    hasAndroidJS = true;
+  }
+}
+
 console.log('\n--- Summary ---');
 console.log(`iOS bundle: ${hasIosBundle ? '✓ Found' : '❌ Missing'}`);
 console.log(`Android bundle: ${hasAndroidBundle ? '✓ Found' : '❌ Missing'}`);
+
+if (hasIosJS) {
+  console.log('iOS JavaScript bundle: ✓ Found (Expo Go compatible)');
+} else if (hasIosBundle) {
+  console.log('iOS bundle: ⚠ Found but only Hermes bytecode (.hbc) - Expo Go may not work');
+}
+
+if (hasAndroidJS) {
+  console.log('Android JavaScript bundle: ✓ Found (Expo Go compatible)');
+} else if (hasAndroidBundle) {
+  console.log('Android bundle: ⚠ Found but only Hermes bytecode (.hbc) - Expo Go may not work');
+}
 
 if (!hasIosBundle || !hasAndroidBundle) {
   console.error('\n❌ ERROR: Missing required bundles!');
@@ -168,7 +205,16 @@ if (!hasIosBundle || !hasAndroidBundle) {
   console.error('  - dist/bundles/ios-*.js, ios-*.bundle, or ios-*.hbc');
   console.error('  - dist/bundles/android-*.js, android-*.bundle, or android-*.hbc');
   console.error('\nRun: npm run expo:export');
+  console.error('\nNOTE: For Expo Go compatibility, JavaScript bundles (.js or .bundle) are required.');
+  console.error('      Set jsEngine: "jsc" in app.json to generate JavaScript bundles.');
   process.exit(1);
+}
+
+if (!hasIosJS || !hasAndroidJS) {
+  console.warn('\n⚠ WARNING: Only Hermes bytecode (.hbc) bundles found.');
+  console.warn('   Expo Go requires JavaScript bundles. Consider setting jsEngine: "jsc" in app.json');
+  console.warn('   The app may work for standalone builds but not in Expo Go.');
+  console.warn('   Build will continue, but Expo Go may crash when loading the app.');
 }
 
 console.log('\n✓ All bundles verified successfully!');

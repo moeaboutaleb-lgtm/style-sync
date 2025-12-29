@@ -586,24 +586,29 @@ async function serveBundle(platform: string, req: Request, res: Response) {
       ).sort();
       
       if (bundleFiles.length > 0) {
-        // Prefer .hbc files (Hermes bytecode), then index.bundle, then bundle.js, then any other bundle file
-        let selectedFile = bundleFiles.find(f => f.endsWith('.hbc'));
-        if (!selectedFile) selectedFile = bundleFiles.find(f => f === 'index.bundle');
+        // For Expo Go, prefer JavaScript bundles over Hermes bytecode
+        // Expo Go doesn't support .hbc files - it only runs JavaScript
+        // Prefer: index.bundle, then bundle.js, then any .js file, then .hbc as fallback
+        let selectedFile = bundleFiles.find(f => f === 'index.bundle');
         if (!selectedFile) selectedFile = bundleFiles.find(f => f === 'bundle.js');
+        if (!selectedFile) selectedFile = bundleFiles.find(f => f.endsWith('.js') && !f.endsWith('.hbc'));
+        if (!selectedFile) selectedFile = bundleFiles.find(f => f.includes('bundle') && !f.endsWith('.hbc'));
+        // Only use .hbc as last resort (for standalone apps, not Expo Go)
+        if (!selectedFile) selectedFile = bundleFiles.find(f => f.endsWith('.hbc'));
         if (!selectedFile) selectedFile = bundleFiles[0];
         
         const bundlePath = path.resolve(expoStaticDir, selectedFile);
         // For .hbc files, read as binary; for .js/.bundle, read as text
         if (selectedFile.endsWith('.hbc')) {
           const bundle = fs.readFileSync(bundlePath);
-          addLog(`[BUNDLE] Found Hermes bytecode bundle in dist/_expo/static/js/${platform}/${selectedFile} (${bundle.length} bytes)`);
-          log(`[BUNDLE] Found Hermes bytecode bundle in dist/_expo/static/js/${platform}/${selectedFile}`);
+          addLog(`[BUNDLE] Found Hermes bytecode bundle in dist/_expo/static/js/${platform}/${selectedFile} (${bundle.length} bytes) - WARNING: Expo Go may not support this`);
+          log(`[BUNDLE] Found Hermes bytecode bundle in dist/_expo/static/js/${platform}/${selectedFile} - WARNING: Expo Go may not support this`);
           res.setHeader("content-type", "application/octet-stream");
           return res.send(bundle);
         } else {
           const bundle = fs.readFileSync(bundlePath, "utf-8");
-          addLog(`[BUNDLE] Found bundle in dist/_expo/static/js/${platform}/${selectedFile} (${bundle.length} bytes)`);
-          log(`[BUNDLE] Found bundle in dist/_expo/static/js/${platform}/${selectedFile}`);
+          addLog(`[BUNDLE] Found JavaScript bundle in dist/_expo/static/js/${platform}/${selectedFile} (${bundle.length} bytes)`);
+          log(`[BUNDLE] Found JavaScript bundle in dist/_expo/static/js/${platform}/${selectedFile}`);
           res.setHeader("content-type", "application/javascript");
           return res.send(bundle);
         }
@@ -623,18 +628,23 @@ async function serveBundle(platform: string, req: Request, res: Response) {
         .reverse(); // Get most recent first
       
       if (files.length > 0) {
-        const bundlePath = path.resolve(distBundlesDir, files[0]);
+        // For Expo Go, prefer JavaScript bundles over Hermes bytecode
+        // Sort to prefer .js/.bundle files over .hbc
+        const jsBundles = files.filter(f => !f.endsWith('.hbc'));
+        const selectedFile = jsBundles.length > 0 ? jsBundles[0] : files[0];
+        
+        const bundlePath = path.resolve(distBundlesDir, selectedFile);
         // For .hbc files, read as binary; for .js/.bundle, read as text
-        if (files[0].endsWith('.hbc')) {
+        if (selectedFile.endsWith('.hbc')) {
           const bundle = fs.readFileSync(bundlePath);
-          addLog(`[BUNDLE] Found Hermes bytecode bundle in dist/bundles/${files[0]} (${bundle.length} bytes)`);
-          log(`[BUNDLE] Found Hermes bytecode bundle in dist/bundles/${files[0]}`);
+          addLog(`[BUNDLE] Found Hermes bytecode bundle in dist/bundles/${selectedFile} (${bundle.length} bytes) - WARNING: Expo Go may not support this`);
+          log(`[BUNDLE] Found Hermes bytecode bundle in dist/bundles/${selectedFile} - WARNING: Expo Go may not support this`);
           res.setHeader("content-type", "application/octet-stream");
           return res.send(bundle);
         } else {
           const bundle = fs.readFileSync(bundlePath, "utf-8");
-          addLog(`[BUNDLE] Found bundle in dist/bundles/${files[0]} (${bundle.length} bytes)`);
-          log(`[BUNDLE] Found bundle in dist/bundles/${files[0]}`);
+          addLog(`[BUNDLE] Found JavaScript bundle in dist/bundles/${selectedFile} (${bundle.length} bytes)`);
+          log(`[BUNDLE] Found JavaScript bundle in dist/bundles/${selectedFile}`);
           res.setHeader("content-type", "application/javascript");
           return res.send(bundle);
         }
