@@ -217,6 +217,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   headerTitle: {
+    fontFamily: TYPOGRAPHY.serif,
     fontSize: 28,
     fontWeight: '800',
     letterSpacing: -0.5,

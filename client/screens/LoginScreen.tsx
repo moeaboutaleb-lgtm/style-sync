@@ -101,7 +101,7 @@ export default function LoginScreen() {
             />
             
             <View style={styles.heroContent}>
-              <Text style={[styles.logoText, { color: colors.text }]}>StyleSync</Text>
+              <Text style={[styles.logoText, { color: colors.text }]}>JUJU</Text>
               <View style={[styles.titleSeparator, { backgroundColor: colors.text }]} />
               <Text style={[styles.heroSubtitle, { color: colors.textSecondary }]}>
                 THE FUTURE OF WARDROBE INTELLIGENCE
@@ -153,7 +153,7 @@ export default function LoginScreen() {
               style={styles.toggleButton}
             >
               <Text style={[styles.toggleText, { color: colors.textSecondary }]}>
-                {isSignUp ? 'ALREADY A MEMBER? SIGN IN' : 'NEW TO STYLESYNC? JOIN NOW'}
+                {isSignUp ? 'ALREADY A MEMBER? SIGN IN' : 'NEW TO JUJU? JOIN NOW'}
               </Text>
             </TouchableOpacity>
 
