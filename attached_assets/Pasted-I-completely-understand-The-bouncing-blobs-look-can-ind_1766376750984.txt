@@ -1,0 +1,545 @@
+I completely understand. The "bouncing blobs" look can indeed feel cheap or generic if not executed perfectly. That "tech startup" look doesn't fit a high-fashion wardrobe app.
+To get that Top-Tier / Luxury feel without using photos, we need to look at what brands like Hermès, Cartier, or high-end editorial sites do when they don't use models. They use Texture, Light, and Architecture.
+Here is the "Silk & Light" Design Strategy:
+ * No "Blobs": We will replace the shapes with Sophisticated Gradients that mimic the sheen of fabric (Silk, Velvet, Linen) or light hitting a wall.
+ * Architectural Layout: The cards won't look like generic buttons. They will use hairline borders and serif typography to look like tickets or physical invites.
+ * Strict "JUJU" Branding: The name is fixed.
+ * Exact Logic: I have strictly used your frontend-screens-export.txt file as the base, keeping your auth, location, and navigation logic identical.
+Here is the updated HomeScreen.tsx.
+import React, { useEffect, useState, useRef, useMemo } from "react";
+import {
+  View,
+  Text,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  Image,
+  StatusBar,
+  Dimensions,
+  Platform,
+  Modal,
+  ActivityIndicator,
+  Linking,
+  Alert,
+  Animated,
+  Easing,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useNavigation } from "@react-navigation/native";
+import * as Haptics from "expo-haptics";
+import * as Location from "expo-location";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { getAuthClient, checkAuthStatus } from "../lib/authClient";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY, SPACING } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+
+const { width } = Dimensions.get("window");
+const CARD_WIDTH = width * 0.75;
+
+// --- 1. VISUAL ENGINE: "SILK & LIGHT" (Premium Abstract) ---
+
+// This mimics light moving across a premium fabric or surface.
+// No cheesy "blobs". Just subtle, shifting atmosphere.
+const SilkAtmosphere = ({ themeData }: any) => {
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    // Very slow, subtle pulse to mimic light changing
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 8000,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(fadeAnim, {
+          toValue: 0,
+          duration: 8000,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+  }, []);
+
+  return (
+    <View style={[styles.silkContainer, { backgroundColor: themeData.baseColor }]}>
+      {/* Layer 1: The Deep Base Gradient */}
+      <LinearGradient
+        colors={[themeData.colorStart, themeData.baseColor]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      
+      {/* Layer 2: The "Sheen" (Animated) */}
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: fadeAnim }]}>
+        <LinearGradient
+          colors={['transparent', themeData.accentGlow, 'transparent']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0.5 }} // Angled light
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+    </View>
+  );
+};
+
+// --- 2. LUXURY DATA (Colors derived from fabrics) ---
+const EDITORIAL_MOODS = [
+  { 
+    id: "mon", label: "MONDAY", title: "Minimalist\nFocus", subtitle: "Clear lines. Neutral tones.", 
+    baseColor: "#1C1917", // Warm Black
+    colorStart: "#44403C", // Stone
+    accentGlow: "rgba(214, 211, 209, 0.2)", // Subtle Cream sheen
+    tab: "Work" 
+  },
+  { 
+    id: "tue", label: "TRENDING", title: "Urban\nUtility", subtitle: "Structured forms for the city.", 
+    baseColor: "#0F172A", // Midnight Navy
+    colorStart: "#1E293B", // Slate
+    accentGlow: "rgba(56, 189, 248, 0.15)", // Cool Blue sheen
+    tab: "Casual" 
+  },
+  { 
+    id: "wed", label: "WORKWEAR", title: "Modern\nPower", subtitle: "Refined silhouettes.", 
+    baseColor: "#18181B", // Zinc
+    colorStart: "#27272A", // Charcoal
+    accentGlow: "rgba(255, 255, 255, 0.1)", // Silver sheen
+    tab: "Work" 
+  },
+  { 
+    id: "thu", label: "TEXTURE", title: "Soft\nStructure", subtitle: "Comfort in every layer.", 
+    baseColor: "#3F2E28", // Deep Espresso
+    colorStart: "#5D4037", // Leather
+    accentGlow: "rgba(215, 204, 200, 0.15)", // Warm Tan sheen
+    tab: "Casual" 
+  },
+  { 
+    id: "fri", label: "NIGHT OUT", title: "After\nHours", subtitle: "Sophisticated evening wear.", 
+    baseColor: "#020617", // Obsidian
+    colorStart: "#111827", 
+    accentGlow: "rgba(16, 185, 129, 0.1)", // Emerald sheen
+    tab: "Date Night" 
+  },
+  { 
+    id: "sat", label: "WEEKEND", title: "Slow\nLiving", subtitle: "Ease into the reset.", 
+    baseColor: "#292524", // Warm Grey
+    colorStart: "#78350F", // Rust hint
+    accentGlow: "rgba(251, 191, 36, 0.1)", // Gold sheen
+    tab: "Casual" 
+  },
+  { 
+    id: "sun", label: "RESET", title: "In\nMotion", subtitle: "Prepare for the week ahead.", 
+    baseColor: "#171717", 
+    colorStart: "#404040", 
+    accentGlow: "rgba(255, 255, 255, 0.1)", 
+    tab: "Gym" 
+  }
+];
+
+// --- 3. ARCHITECTURAL CARD (Replaces Image Card) ---
+const ArchitecturalCard = ({ item, onPress, theme }: any) => {
+  return (
+    <TouchableOpacity 
+      style={[styles.archCard, { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.border }]}
+      activeOpacity={0.95}
+      onPress={onPress}
+    >
+      <View style={styles.archCardInner}>
+        {/* Top Label */}
+        <View style={styles.archCardHeader}>
+           <Text style={[styles.archLabel, { color: theme.colors.textSecondary }]}>
+             {item.style?.toUpperCase() || "LOOK"}
+           </Text>
+           <Ionicons name="add" size={16} color={theme.colors.textSecondary} />
+        </View>
+
+        {/* Main Typography */}
+        <View style={styles.archCardBody}>
+           <Text style={[styles.archTitle, { color: theme.colors.text }]}>
+             {item.name}
+           </Text>
+           <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+           <Text style={[styles.archDesc, { color: theme.colors.textSecondary }]}>
+             {item.description}
+           </Text>
+        </View>
+
+        {/* Footer */}
+        <View style={styles.archCardFooter}>
+           <Text style={[styles.archAction, { color: theme.colors.text }]}>EXPLORE</Text>
+           <Ionicons name="arrow-forward" size={12} color={theme.colors.text} />
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+};
+
+const OCCASIONS = ["Work", "Casual", "Date Night", "Gym"];
+const FALLBACK_WEATHER = { temp: "72°", condition: "Sunny", location: "Your Location", summary: "Perfect weather for light layers.", icon: "sunny-outline" as const };
+
+const FALLBACK_INSPIRATIONS: Record<string, any[]> = {
+  "Work": [{ id: "fb1", name: "Power Linen", style: "Work", description: "Breathable tailoring.", compatibilityReason: "Linen regulates temperature.", pieces: [{ name: "Linen Blazer", brand: "Theory" }, { name: "Silk Camisole", brand: "Cuyana" }] }],
+  "Casual": [{ id: "fb3", name: "City Walker", style: "Casual", description: "Comfortable chic.", compatibilityReason: "Durable denim.", pieces: [{ name: "Denim Jacket", brand: "Levi's" }] }],
+  "Date Night": [{ id: "fb4", name: "Sunset Cocktails", style: "Date Night", description: "Effortless elegance.", compatibilityReason: "Silk reflects light.", pieces: [{ name: "Slip Dress", brand: "Reformation" }] }],
+  "Gym": [{ id: "fb5", name: "Morning Run", style: "Gym", description: "Technical fabrics.", compatibilityReason: "Moisture-wicking.", pieces: [{ name: "Align Leggings", brand: "Lululemon" }] }],
+};
+
+export default function HomeScreen() {
+  const navigation = useNavigation<any>();
+  const client = getAuthClient();
+  const queryClient = useQueryClient();
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+  
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  
+  const todaysMood = useMemo(() => {
+    const today = new Date();
+    const index = today.getDay(); 
+    const moodIndex = index === 0 ? 6 : index - 1; 
+    return EDITORIAL_MOODS[moodIndex] || EDITORIAL_MOODS[0];
+  }, []);
+
+  const [selectedOccasion, setSelectedOccasion] = useState(todaysMood.tab);
+  const [selectedOutfit, setSelectedOutfit] = useState<any | null>(null);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
+
+  useEffect(() => {
+    checkAuthStatus().then(setIsAuthenticated);
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === "granted") {
+          const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low });
+          setUserLocation({ lat: loc.coords.latitude, lon: loc.coords.longitude });
+        }
+      } catch (e) { console.log("Location unavailable"); }
+    })();
+  }, []);
+
+  const { data: weatherData } = useQuery({
+    queryKey: ["/api/inspirations/weather", userLocation?.lat, userLocation?.lon],
+    queryFn: async () => {
+      const lat = userLocation?.lat ?? 40.7128;
+      const lon = userLocation?.lon ?? -74.0060;
+      const response = await client.get(`/api/inspirations/weather?lat=${lat}&lon=${lon}`);
+      return response.data;
+    },
+    staleTime: 1000 * 60 * 30,
+  });
+
+  const { data: inspirationsData, isLoading: inspirationsLoading } = useQuery({
+    queryKey: ["/api/inspirations/daily"],
+    queryFn: async () => {
+      const response = await client.get("/api/inspirations/daily?gender=female");
+      return response.data;
+    },
+    enabled: isAuthenticated,
+    staleTime: 1000 * 60 * 60,
+  });
+
+  const handlePress = (route: string) => {
+    if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    navigation.navigate(route);
+  };
+
+  const handleOccasionChange = (occ: string) => {
+    if (Platform.OS !== 'web') Haptics.selectionAsync();
+    setSelectedOccasion(occ);
+  };
+
+  const openBuyLink = (url: string) => Linking.openURL(url);
+
+  const saveOutfitMutation = useMutation({
+    mutationFn: async (outfit: any) => {
+      return (await client.post("/api/outfits", {
+        name: outfit.name || `${outfit.style} Inspiration`,
+        items: outfit.pieces, style: outfit.style, date: new Date().toISOString()
+      })).data;
+    },
+    onSuccess: () => {
+      if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      queryClient.invalidateQueries({ queryKey: ["/api/outfits"] });
+      Alert.alert("Saved", "Added to your archive.");
+      setSelectedOutfit(null);
+    },
+    onError: () => Alert.alert("Error", "Could not save outfit.")
+  });
+
+  const weather = weatherData || FALLBACK_WEATHER;
+  const inspirations = inspirationsData && Object.keys(inspirationsData).length > 0 ? inspirationsData : FALLBACK_INSPIRATIONS;
+  const currentInspirations = inspirations[selectedOccasion] || [];
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot }]}>
+      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+      
+      {/* HEADER: STRICT "JUJU" */}
+      <View style={[styles.header, { backgroundColor: theme.colors.backgroundRoot }]}>
+        <Text style={[styles.logoText, { color: theme.colors.text }]}>JUJU</Text>
+        <TouchableOpacity onPress={() => handlePress("Calendar")}>
+          <Ionicons name="calendar-clear-outline" size={22} color={theme.colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
+        
+        {/* HERO: SILK & LIGHT */}
+        <View style={styles.heroContainer}>
+           <SilkAtmosphere themeData={todaysMood} />
+           
+           <View style={styles.heroContent}>
+              <View style={styles.badgeContainer}>
+                <Text style={styles.badgeText}>{todaysMood.label}</Text>
+              </View>
+              <Text style={styles.heroTitle}>{todaysMood.title.toUpperCase()}</Text>
+              <Text style={styles.heroSubtitle}>{todaysMood.subtitle}</Text>
+              
+              <TouchableOpacity style={styles.ctaButton} onPress={() => handlePress("Generate")} activeOpacity={0.8}>
+                <Text style={styles.ctaText}>OPEN STUDIO</Text>
+                <Ionicons name="arrow-forward" size={12} color="black" />
+              </TouchableOpacity>
+           </View>
+        </View>
+
+        <View style={styles.dailySection}>
+          <View style={styles.weatherHeader}>
+            <View style={styles.weatherRow}>
+              <Ionicons name={(weather.icon || "sunny-outline") as any} size={18} color={theme.colors.accentSecondary} />
+              <Text style={[styles.weatherText, { color: theme.colors.textSecondary }]}>
+                {weather.location} • {weather.temp}
+              </Text>
+            </View>
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Daily Inspiration</Text>
+            <Text style={[styles.weatherSummary, { color: theme.colors.textSecondary }]}>
+              {weather.summary}
+            </Text>
+          </View>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsContainer}>
+            {OCCASIONS.map((occ) => {
+              const isActive = selectedOccasion === occ;
+              return (
+                <TouchableOpacity 
+                  key={occ} 
+                  onPress={() => handleOccasionChange(occ)}
+                  style={[styles.tab, isActive && { borderBottomColor: theme.colors.text }]}
+                >
+                  <Text style={[styles.tabText, { color: isActive ? theme.colors.text : theme.colors.textSecondary, fontWeight: isActive ? "600" : "400" }]}>
+                    {occ.toUpperCase()}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
+          </ScrollView>
+
+          {inspirationsLoading ? (
+            <View style={styles.loadingContainer}><ActivityIndicator size="small" color={theme.colors.text} /></View>
+          ) : (
+            <ScrollView 
+              horizontal 
+              showsHorizontalScrollIndicator={false} 
+              contentContainerStyle={styles.cardsScroll}
+              decelerationRate="fast"
+              snapToInterval={CARD_WIDTH + 16}
+            >
+              {currentInspirations.map((item: any) => (
+                <ArchitecturalCard 
+                  key={item.id}
+                  item={item}
+                  theme={theme}
+                  onPress={() => {
+                    if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setSelectedOutfit(item);
+                  }}
+                />
+              ))}
+            </ScrollView>
+          )}
+        </View>
+
+        {/* RESTORED: NAV BUTTONS */}
+        <View style={styles.navContainer}>
+          {[
+            { label: "Wardrobe", route: "Wardrobe" },
+            { label: "Analytics", route: "Analytics" },
+            { label: "Add Item", route: "AddItem" },
+          ].map((item) => (
+            <TouchableOpacity 
+              key={item.label}
+              style={[styles.navChip, { borderColor: theme.colors.border }]}
+              onPress={() => handlePress(item.route)}
+            >
+              <Text style={[styles.navText, { color: theme.colors.text }]}>{item.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </ScrollView>
+
+      {/* MODAL */}
+      <Modal visible={!!selectedOutfit} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSelectedOutfit(null)}>
+        {selectedOutfit && (
+          <View style={[styles.modalContainer, { backgroundColor: theme.colors.backgroundRoot }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: theme.colors.text }]}>THE EDIT</Text>
+              <TouchableOpacity onPress={() => setSelectedOutfit(null)} style={styles.closeButton}>
+                <Ionicons name="close" size={24} color={theme.colors.text} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.modalScroll}>
+              <View style={styles.detailHeader}>
+                <Text style={[styles.detailName, { color: theme.colors.text }]}>{selectedOutfit.name}</Text>
+                <Text style={[styles.detailStyle, { color: theme.colors.textSecondary }]}>
+                  {selectedOutfit.style} {selectedOutfit.pieces?.length} Items
+                </Text>
+                <Text style={[styles.stylistNote, { color: theme.colors.textSecondary }]}>
+                  "{selectedOutfit.compatibilityReason}"
+                </Text>
+              </View>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cardsRow} decelerationRate="fast" snapToInterval={width * 0.7 + 16}>
+                {(selectedOutfit.pieces || []).map((piece: any, idx: number) => (
+                  <View key={idx} style={[styles.detailCard, { backgroundColor: theme.colors.surfaceCard, width: width * 0.75 }]}>
+                    <View style={styles.detailImageContainer}>
+                      {piece.imageUrl ? (
+                        <Image source={{ uri: piece.imageUrl }} style={styles.detailImage} resizeMode="contain" />
+                      ) : (
+                        <Ionicons name="shirt-outline" size={60} color={theme.colors.textSecondary} />
+                      )}
+                    </View>
+                    <View style={[styles.detailMeta, { borderTopColor: isDark ? 'rgba(255,255,255,0.1)' : '#f0f0f0' }]}>
+                      <Text style={[styles.pieceName, { color: theme.colors.text }]}>{piece.name}</Text>
+                      <View style={styles.detailRow}>
+                        <Text style={[styles.pieceSub, { color: theme.colors.textSecondary }]}>{piece.brand || "Suggested"}</Text>
+                        {piece.buyUrl && (
+                          <TouchableOpacity onPress={() => openBuyLink(piece.buyUrl)}>
+                            <Text style={[styles.shopLink, { color: theme.colors.text }]}>SHOP</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+
+              <View style={styles.saveContainer}>
+                <TouchableOpacity 
+                  style={[styles.saveButton, { backgroundColor: theme.colors.text }]}
+                  onPress={() => saveOutfitMutation.mutate(selectedOutfit)}
+                  disabled={saveOutfitMutation.isPending}
+                >
+                  {saveOutfitMutation.isPending ? <ActivityIndicator color={theme.colors.textInverse} /> : <Text style={[styles.saveButtonText, { color: theme.colors.textInverse }]}>SAVE TO WARDROBE</Text>}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        )}
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: "row", justifyContent: "space-between", alignItems: "center",
+    paddingHorizontal: 24, paddingTop: 60, paddingBottom: 16, zIndex: 10,
+  },
+  logoText: { fontFamily: TYPOGRAPHY.serif, fontSize: 20, letterSpacing: 3, fontWeight: "700" },
+
+  // HERO (Silk)
+  heroContainer: {
+    height: 480, width: width, marginBottom: 40,
+    position: 'relative', overflow: 'hidden', backgroundColor: '#000',
+  },
+  silkContainer: { flex: 1 },
+  heroContent: {
+    position: 'absolute', bottom: 0, left: 0, right: 0,
+    paddingHorizontal: 24, paddingBottom: 60,
+  },
+  badgeContainer: { 
+    backgroundColor: '#FFFFFF', alignSelf: 'flex-start', 
+    paddingHorizontal: 8, paddingVertical: 4, marginBottom: 16, borderRadius: 2 
+  },
+  badgeText: { fontSize: 10, fontWeight: "800", letterSpacing: 1.5, color: "#000" },
+  heroTitle: {
+    fontFamily: TYPOGRAPHY.serif, fontSize: 48, lineHeight: 52, color: "#FFFFFF",
+    marginBottom: 8,
+  },
+  heroSubtitle: {
+    fontSize: 15, lineHeight: 22, color: "rgba(255,255,255,0.8)",
+    fontWeight: "400", marginBottom: 24, maxWidth: '85%',
+  },
+  ctaButton: { 
+    backgroundColor: "#FFFFFF", paddingVertical: 14, paddingHorizontal: 28, 
+    borderRadius: 2, flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start' 
+  },
+  ctaText: { fontSize: 11, fontWeight: "800", letterSpacing: 1.2, color: "#000" },
+
+  // DAILY SECTION
+  dailySection: { marginBottom: 48 },
+  weatherHeader: { paddingHorizontal: 24, marginBottom: 20 },
+  weatherRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
+  weatherText: { fontSize: 12, letterSpacing: 0.5, fontWeight: "500" },
+  sectionTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 28, marginBottom: 6 },
+  weatherSummary: { fontSize: 14, lineHeight: 20 },
+  tabsContainer: { paddingHorizontal: 24, gap: 24, marginBottom: 24 },
+  tab: { paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: 'transparent' },
+  tabText: { fontSize: 12, letterSpacing: 1 },
+
+  // ARCHITECTURAL CARDS
+  cardsScroll: { paddingHorizontal: 24, gap: 16 },
+  archCard: {
+    width: CARD_WIDTH, height: 320, borderRadius: 4, borderWidth: 1,
+  },
+  archCardInner: { flex: 1, padding: 24, justifyContent: 'space-between' },
+  archCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  archLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1 },
+  archCardBody: { flex: 1, justifyContent: 'center' },
+  archTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 32, lineHeight: 36, marginBottom: 16 },
+  divider: { height: 1, width: 40, marginBottom: 16 },
+  archDesc: { fontSize: 14, lineHeight: 22 },
+  archCardFooter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  archAction: { fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+
+  // NAV
+  navContainer: {
+    flexDirection: 'row', flexWrap: 'wrap', gap: 8,
+    paddingHorizontal: 24, marginBottom: 48,
+  },
+  navChip: {
+    borderWidth: 1, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 100,
+  },
+  navText: { fontSize: 12, textTransform: 'uppercase', letterSpacing: 1 },
+
+  loadingContainer: { height: 400, justifyContent: 'center', alignItems: 'center' },
+
+  // MODAL
+  modalContainer: { flex: 1, paddingTop: 20 },
+  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 24, borderBottomWidth: 1, borderBottomColor: "#eee" },
+  modalTitle: { fontFamily: Platform.OS === 'ios' ? 'Didot' : 'serif', fontSize: 20, letterSpacing: 2 },
+  closeButton: { padding: 4 },
+  modalScroll: { paddingBottom: 100 },
+  detailHeader: { paddingHorizontal: 24, marginBottom: 24, marginTop: 16 },
+  detailName: { fontSize: 28, fontFamily: Platform.OS === 'ios' ? 'Didot' : 'serif', marginBottom: 8 },
+  detailStyle: { fontSize: 14, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 16 },
+  stylistNote: { fontSize: 14, lineHeight: 22, fontStyle: 'italic' },
+  cardsRow: { paddingHorizontal: 24, gap: 16 },
+  detailCard: { height: 450, borderRadius: 4, overflow: 'hidden' },
+  detailImageContainer: { flex: 1, position: 'relative', justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.02)' },
+  detailImage: { width: '80%', height: '80%' },
+  detailMeta: { padding: 16, borderTopWidth: 1 },
+  pieceName: { fontSize: 16, fontFamily: Platform.OS === 'ios' ? 'Didot' : 'serif', marginBottom: 4 },
+  pieceSub: { fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' },
+  detailRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  shopLink: { fontSize: 10, fontWeight: '700', textDecorationLine: 'underline' },
+  saveContainer: { padding: 24, paddingBottom: 40 },
+  saveButton: { height: 56, justifyContent: 'center', alignItems: 'center', borderRadius: 2 },
+  saveButtonText: { fontSize: 14, fontWeight: '700', letterSpacing: 2 },
+});
+

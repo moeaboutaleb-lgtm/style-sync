@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "StyleSync",
+    "slug": "stylesync-mobile",
+    "version": "1.0.0",
+    "assetBundlePatterns": ["**/*"],
+    "plugins": ["expo-router"],
+    "scheme": "stylesync",
+    "backgroundColor": "#F5F0E8",
+    "primaryColor": "#D93A7F",
+    "web": {
+      "bundler": "metro"
+    }
+  }
+}

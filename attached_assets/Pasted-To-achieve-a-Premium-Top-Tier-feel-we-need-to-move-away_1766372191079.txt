@@ -1,0 +1,525 @@
+To achieve a Premium / Top-Tier feel, we need to move away from "random" (which often looks disjointed) and towards "Curated Editorial".
+Think of your app like a fashion magazine (Vogue, GQ). They don't just show random pictures; they have a "Theme of the Day" or "Issue of the Month."
+Here is the strategy to fix the "cheap" look while keeping it dynamic:
+ * The "Editorial Engine" (Frontend Only): Instead of random images, we define 10+ Curated "Issues". Each issue has a matching Hero Image, Title, and distinct Vibe. The app automatically rotates to a new "Issue" every day based on the date. This ensures the text always matches the image (High Quality).
+ * Cinematic Motion (Ken Burns Effect): Static images are boring. We will add a slow, subtle zoom animation to the Hero image. This mimics high-end video production without the loading time or data usage of real video.
+ * Dynamic Greetings: The text will change based on the time of day ("Good Morning," "Evening Edit").
+Here is the complete, updated HomeScreen.tsx code. You can replace your current HomeScreen file with this.
+import React, { useEffect, useState, useRef, useMemo } from "react";
+import {
+  View,
+  Text,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  Image,
+  StatusBar,
+  Dimensions,
+  Platform,
+  Animated,
+  Easing,
+  Linking,
+  Alert,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useNavigation } from "@react-navigation/native";
+import * as Haptics from "expo-haptics";
+import * as Location from "expo-location";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { getAuthClient, checkAuthStatus } from "../lib/authClient";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY, SPACING } from "@/constants/theme";
+import { LinearGradient } from "expo-linear-gradient";
+
+const { width } = Dimensions.get("window");
+const CARD_WIDTH = width * 0.75;
+
+// --- 1. THE EDITORIAL SYSTEM (Curated "Issues" that rotate daily) ---
+// This ensures images always match the text and look high-end.
+const EDITORIAL_ISSUES = [
+  {
+    id: "issue_minimal",
+    title: "Minimalist\nMovement",
+    subtitle: "Clean lines for the modern day.",
+    heroImage: "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?q=80&w=1200&auto=format&fit=crop", // Neutral tones
+    defaultTab: "Work",
+    accentColor: "#A89F91"
+  },
+  {
+    id: "issue_urban",
+    title: "Urban\nExplorer",
+    subtitle: "Functionality meets street style.",
+    heroImage: "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?q=80&w=1200&auto=format&fit=crop", // Denim/Street
+    defaultTab: "Casual",
+    accentColor: "#4A90E2"
+  },
+  {
+    id: "issue_texture",
+    title: "Texture\nFocus",
+    subtitle: "Elevate your look with fabrics.",
+    heroImage: "https://images.unsplash.com/photo-1548767797-d8c844163c4c?q=80&w=1200&auto=format&fit=crop", // Beige/Wool
+    defaultTab: "Work",
+    accentColor: "#D4B896"
+  },
+  {
+    id: "issue_evening",
+    title: "After\nHours",
+    subtitle: "Sophisticated silhouettes for tonight.",
+    heroImage: "https://images.unsplash.com/photo-1496747611176-843222e1e57c?q=80&w=1200&auto=format&fit=crop", // Dark/Elegant
+    defaultTab: "Date Night",
+    accentColor: "#10B981"
+  },
+  {
+    id: "issue_active",
+    title: "In\nMotion",
+    subtitle: "Performance wear that looks good.",
+    heroImage: "https://images.unsplash.com/photo-1518310383802-640c2de311b2?q=80&w=1200&auto=format&fit=crop", // Sporty
+    defaultTab: "Gym",
+    accentColor: "#F59E0B"
+  },
+  {
+    id: "issue_monochrome",
+    title: "Mono\nChrome",
+    subtitle: "The art of wearing one color.",
+    heroImage: "https://images.unsplash.com/photo-1509631179647-b849389274e9?q=80&w=1200&auto=format&fit=crop", // B&W/Artistic
+    defaultTab: "Casual",
+    accentColor: "#333333"
+  }
+];
+
+const OCCASIONS = ["Work", "Casual", "Date Night", "Gym"];
+
+const FALLBACK_INSPIRATIONS: Record<string, any[]> = {
+  "Work": [
+    {
+      id: "101",
+      name: "Power Linen Edit",
+      description: "Breathable tailoring for the heat.",
+      heroImage: "https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?q=80&w=800&auto=format&fit=crop",
+      pieces: [
+        { name: "Linen Blazer", brand: "Theory" },
+        { name: "Silk Camisole", brand: "Cuyana" },
+      ]
+    },
+    {
+      id: "102",
+      name: "Modern Executive",
+      description: "Sharp lines with soft textures.",
+      heroImage: "https://images.unsplash.com/photo-1487222477894-8943e31ef7b2?q=80&w=800&auto=format&fit=crop",
+      pieces: [
+        { name: "Navy Wool Suit", brand: "Reiss" },
+      ]
+    }
+  ],
+  "Casual": [
+    {
+      id: "103",
+      name: "City Walker",
+      description: "Comfortable chic for errands.",
+      heroImage: "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?q=80&w=800&auto=format&fit=crop",
+      pieces: [
+        { name: "Oversized Denim", brand: "Levi's" },
+      ]
+    },
+  ],
+  "Date Night": [
+    {
+      id: "104",
+      name: "Sunset Cocktails",
+      description: "Effortless elegance.",
+      heroImage: "https://images.unsplash.com/photo-1496747611176-843222e1e57c?q=80&w=800&auto=format&fit=crop",
+      pieces: [
+        { name: "Slip Dress", brand: "Reformation" },
+      ]
+    },
+  ],
+  "Gym": [
+    {
+      id: "105",
+      name: "Morning Run",
+      description: "Technical fabrics for performance.",
+      heroImage: "https://images.unsplash.com/photo-1518310383802-640c2de311b2?q=80&w=800&auto=format&fit=crop",
+      pieces: [
+        { name: "Align Leggings", brand: "Lululemon" },
+      ]
+    },
+  ],
+};
+
+// --- 2. CINEMATIC ANIMATED HERO (Ken Burns Effect) ---
+// This replaces the static image with a slow, elegant zoom.
+const AnimatedHeroImage = ({ uri }: { uri: string }) => {
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const zoomIn = Animated.timing(scaleAnim, {
+      toValue: 1.1, // Subtle zoom to 110%
+      duration: 15000, // 15 seconds
+      easing: Easing.out(Easing.ease),
+      useNativeDriver: true,
+    });
+
+    const zoomOut = Animated.timing(scaleAnim, {
+      toValue: 1,
+      duration: 15000,
+      easing: Easing.out(Easing.ease),
+      useNativeDriver: true,
+    });
+
+    // Infinite breathing loop
+    Animated.loop(Animated.sequence([zoomIn, zoomOut])).start();
+  }, [uri]); // Restart if URI changes
+
+  return (
+    <Animated.Image
+      source={{ uri }}
+      style={[styles.heroImage, { transform: [{ scale: scaleAnim }] }]}
+      resizeMode="cover"
+    />
+  );
+};
+
+export default function HomeScreen() {
+  const navigation = useNavigation<any>();
+  const client = getAuthClient();
+  const queryClient = useQueryClient();
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+  
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lon: number } | null>(null);
+  
+  // Logic to pick today's "Issue" systematically
+  const todaysIssue = useMemo(() => {
+    const today = new Date();
+    // Unique index based on day of year
+    const dayOfYear = Math.floor((today.getTime() - new Date(today.getFullYear(), 0, 0).getTime()) / 1000 / 60 / 60 / 24);
+    const index = dayOfYear % EDITORIAL_ISSUES.length;
+    return EDITORIAL_ISSUES[index];
+  }, []);
+
+  // Initialize selected occasion based on the daily issue
+  const [selectedOccasion, setSelectedOccasion] = useState(todaysIssue.defaultTab);
+
+  useEffect(() => {
+    checkAuthStatus().then(setIsAuthenticated);
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === "granted") {
+          const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low });
+          setUserLocation({ lat: loc.coords.latitude, lon: loc.coords.longitude });
+        }
+      } catch (e) {
+        console.log("Location unavailable");
+      }
+    })();
+  }, []);
+
+  const { data: weatherData } = useQuery({
+    queryKey: ["/api/inspirations/weather", userLocation?.lat, userLocation?.lon],
+    queryFn: async () => {
+      const lat = userLocation?.lat ?? 40.7128;
+      const lon = userLocation?.lon ?? -74.0060;
+      const response = await client.get(`/api/inspirations/weather?lat=${lat}&lon=${lon}`);
+      return response.data;
+    },
+    staleTime: 1000 * 60 * 30,
+  });
+
+  const { data: inspirationsData, isLoading: inspirationsLoading } = useQuery({
+    queryKey: ["/api/inspirations/daily"],
+    queryFn: async () => {
+      const response = await client.get("/api/inspirations/daily?gender=female");
+      return response.data;
+    },
+    enabled: isAuthenticated,
+    staleTime: 1000 * 60 * 60,
+  });
+
+  const handlePress = (route: string) => {
+    if (Platform.OS !== 'web') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    navigation.navigate(route);
+  };
+
+  const handleOccasionChange = (occ: string) => {
+    if (Platform.OS !== 'web') Haptics.selectionAsync();
+    setSelectedOccasion(occ);
+  };
+
+  const weather = weatherData || {
+    temp: "72°",
+    condition: "Clear",
+    location: "New York",
+    summary: "Perfect weather for layers.",
+    icon: "sunny-outline"
+  };
+
+  const inspirations = inspirationsData && Object.keys(inspirationsData).length > 0 
+    ? inspirationsData 
+    : FALLBACK_INSPIRATIONS;
+    
+  const currentInspirations = inspirations[selectedOccasion] || [];
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot }]}>
+      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+      
+      {/* Premium Header */}
+      <View style={[styles.header, { backgroundColor: theme.colors.backgroundRoot }]}>
+        <Text style={[styles.logoText, { color: theme.colors.text }]}>JUJU</Text>
+        <TouchableOpacity onPress={() => handlePress("Calendar")}>
+          <Ionicons name="calendar-clear-outline" size={22} color={theme.colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView 
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 100 }}
+      >
+        {/* ANIMATED HERO SECTION */}
+        <View style={styles.heroContainer}>
+          <AnimatedHeroImage uri={todaysIssue.heroImage} />
+          
+          <LinearGradient
+            colors={['transparent', 'rgba(0,0,0,0.2)', 'rgba(0,0,0,0.7)']}
+            style={styles.heroOverlay}
+          >
+             <View style={[styles.badge, { backgroundColor: "#FFFFFF" }]}>
+               <Text style={[styles.badgeText, { color: "#000000" }]}>TODAY'S EDIT</Text>
+             </View>
+             
+             <Text style={[styles.heroTitle, { color: "#FFFFFF" }]}>
+               {todaysIssue.title}
+             </Text>
+             <Text style={[styles.heroSubtitle, { color: "rgba(255,255,255,0.9)" }]}>
+               {todaysIssue.subtitle}
+             </Text>
+
+             <TouchableOpacity 
+               style={[styles.ctaButton, { backgroundColor: "#FFFFFF" }]}
+               onPress={() => handlePress("Generate")}
+             >
+               <Text style={[styles.ctaText, { color: "#000000" }]}>OPEN STUDIO</Text>
+             </TouchableOpacity>
+          </LinearGradient>
+        </View>
+
+        {/* DAILY INSPIRATION SECTION */}
+        <View style={styles.dailySection}>
+          <View style={styles.weatherHeader}>
+            <View style={styles.weatherRow}>
+              <Ionicons name={(weather.icon || "sunny-outline") as any} size={18} color={theme.colors.accentSecondary} />
+              <Text style={[styles.weatherText, { color: theme.colors.textSecondary }]}>
+                {weather.location} • {weather.temp} {weather.condition}
+              </Text>
+            </View>
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Daily Inspiration</Text>
+            <Text style={[styles.weatherSummary, { color: theme.colors.textSecondary }]}>
+              {weather.summary}
+            </Text>
+          </View>
+
+          {/* Occasion Tabs */}
+          <ScrollView 
+            horizontal 
+            showsHorizontalScrollIndicator={false} 
+            contentContainerStyle={styles.tabsContainer}
+          >
+            {OCCASIONS.map((occ) => {
+              const isActive = selectedOccasion === occ;
+              return (
+                <TouchableOpacity 
+                  key={occ} 
+                  onPress={() => handleOccasionChange(occ)}
+                  style={[
+                    styles.tab, 
+                    isActive && { borderBottomColor: theme.colors.text }
+                  ]}
+                >
+                  <Text style={[
+                    styles.tabText, 
+                    { color: isActive ? theme.colors.text : theme.colors.textSecondary, fontWeight: isActive ? "600" : "400" }
+                  ]}>
+                    {occ.toUpperCase()}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
+          </ScrollView>
+
+          {/* Cards */}
+          {inspirationsLoading ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="small" color={theme.colors.text} />
+            </View>
+          ) : (
+            <ScrollView 
+              horizontal 
+              showsHorizontalScrollIndicator={false} 
+              contentContainerStyle={styles.cardsScroll}
+              decelerationRate="fast"
+              snapToInterval={CARD_WIDTH + 16}
+            >
+              {currentInspirations.map((item: any, index: number) => (
+                <TouchableOpacity 
+                  key={item.id || index} 
+                  style={[styles.inspirationCard, { width: CARD_WIDTH, backgroundColor: theme.colors.surfaceCard }]}
+                  activeOpacity={0.95}
+                  onPress={() => handlePress("Generate")} // Link to Studio for now
+                >
+                  <View style={styles.cardImageContainer}>
+                    <Image source={{ uri: item.heroImage }} style={styles.cardImage} />
+                    <LinearGradient 
+                      colors={['transparent', 'rgba(0,0,0,0.8)']} 
+                      style={styles.cardGradient} 
+                    />
+                    <View style={styles.cardContentOverlay}>
+                      <Text style={[styles.cardTitle, { color: "#FFF" }]}>{item.name}</Text>
+                      <Text style={[styles.cardDesc, { color: "rgba(255,255,255,0.9)" }]}>{item.description}</Text>
+                    </View>
+                  </View>
+                  
+                  <View style={[styles.cardFooter, { borderTopColor: theme.colors.border }]}>
+                    <View style={styles.itemsRow}>
+                      {(item.pieces || []).map((p: any, idx: number) => (
+                        <Text key={idx} style={[styles.itemTag, { color: theme.colors.textSecondary }]}>
+                          {p.name}{idx < (item.pieces?.length || 0) - 1 ? " • " : ""}
+                        </Text>
+                      ))}
+                    </View>
+                    <View style={styles.shopBtn}>
+                      <Text style={[styles.shopText, { color: theme.colors.text }]}>VIEW</Text>
+                      <Ionicons name="arrow-forward" size={12} color={theme.colors.text} />
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
+        </View>
+
+        {/* Quick Nav Chips */}
+        <View style={styles.navContainer}>
+          {[
+            { label: "Wardrobe", route: "Wardrobe" },
+            { label: "Analytics", route: "Analytics" },
+            { label: "Add Item", route: "AddItem" },
+          ].map((item) => (
+            <TouchableOpacity 
+              key={item.label}
+              style={[styles.navChip, { borderColor: theme.colors.border }]}
+              onPress={() => handlePress(item.route)}
+            >
+              <Text style={[styles.navText, { color: theme.colors.text }]}>{item.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 24,
+    paddingTop: 60,
+    paddingBottom: 16,
+    zIndex: 10,
+  },
+  logoText: {
+    fontFamily: TYPOGRAPHY.serif,
+    fontSize: 20,
+    letterSpacing: 3,
+    fontWeight: "700",
+  },
+  
+  // Hero
+  heroContainer: {
+    height: 460, // Taller, more impressive
+    width: width,
+    marginBottom: 40,
+    position: 'relative',
+    overflow: 'hidden', // Essential for zoom effect
+  },
+  heroImage: { width: '100%', height: '100%' }, // No resizeMode here, handled by wrapper
+  heroOverlay: {
+    position: 'absolute',
+    bottom: 0, left: 0, right: 0,
+    padding: 24,
+    paddingBottom: 40,
+    justifyContent: 'flex-end',
+  },
+  badge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 16,
+    borderRadius: 2,
+  },
+  badgeText: { fontSize: 10, fontWeight: "800", letterSpacing: 1.5 },
+  heroTitle: {
+    fontFamily: TYPOGRAPHY.serif,
+    fontSize: 42,
+    lineHeight: 48,
+    marginBottom: 8,
+  },
+  heroSubtitle: {
+    fontSize: 16,
+    lineHeight: 24,
+    marginBottom: 24,
+    fontWeight: "500",
+  },
+  ctaButton: { paddingVertical: 16, paddingHorizontal: 32, alignItems: 'center', alignSelf: 'flex-start', borderRadius: 2 },
+  ctaText: { fontSize: 12, fontWeight: "700", letterSpacing: 1.5 },
+
+  // Daily Section
+  dailySection: { marginBottom: 48 },
+  weatherHeader: { paddingHorizontal: 24, marginBottom: 24 },
+  weatherRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
+  weatherText: { fontSize: 12, letterSpacing: 0.5, fontWeight: "600", textTransform: "uppercase" },
+  sectionTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 28, marginBottom: 8 },
+  weatherSummary: { fontSize: 15, lineHeight: 22, opacity: 0.8 },
+
+  tabsContainer: { paddingHorizontal: 24, gap: 28, marginBottom: 24 },
+  tab: { paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: 'transparent' },
+  tabText: { fontSize: 12, letterSpacing: 1.5, fontWeight: "600" },
+
+  cardsScroll: { paddingHorizontal: 24, gap: 16 },
+  inspirationCard: { borderRadius: 4, overflow: 'hidden' },
+  cardImageContainer: { height: 340, position: 'relative' },
+  cardImage: { width: '100%', height: '100%', resizeMode: 'cover' },
+  cardGradient: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 160 },
+  cardContentOverlay: { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 20 },
+  cardTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 24, marginBottom: 6 },
+  cardDesc: { fontSize: 13, fontWeight: "500", lineHeight: 18 },
+  
+  cardFooter: { padding: 16, borderTopWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  itemsRow: { flex: 1, flexDirection: 'row', flexWrap: 'wrap' },
+  itemTag: { fontSize: 11, marginRight: 4, fontWeight: "500" },
+  shopBtn: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  shopText: { fontSize: 11, fontWeight: "800", letterSpacing: 1 },
+
+  // Nav
+  navContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    paddingHorizontal: 24,
+    marginBottom: 60,
+  },
+  navChip: {
+    borderWidth: 1,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: 100,
+  },
+  navText: { fontSize: 11, textTransform: 'uppercase', letterSpacing: 1.5, fontWeight: "700" },
+  loadingContainer: { height: 300, justifyContent: 'center', alignItems: 'center' },
+});
+

@@ -1,0 +1,1119 @@
+This is the final step to complete your transformation. I have analyzed the files you uploaded (frontend_scripts.tar.gz).
+Here is the plan to fix the "cheap" looking parts:
+ * The AI Stylist (GenerateScreen.tsx): I am renaming this "The Studio". I will keep your exact logic (parallel generation of 6 styles, selecting 20 items, etc.) but wrap it in a high-end interface. We will replace the clunky Accordion Modal with a sleek "Lookbook" view.
+ * The Navigation (MainTabs.tsx): I will provide a new Tab Navigator configuration. We are removing the text labels and purple active colors. We will use a Floating Glass Dock or a Minimalist Border Bar (common in high-end apps like SSENSE).
+ * The Analytics (AnalyticsScreen.tsx): I will make sure this is updated to the new "Financial Report" aesthetic (clean numbers, no neon charts).
+1. client/navigation/MainTabs.tsx
+Create this file. It replaces your current tab navigator setup.
+import React from "react";
+import { View, StyleSheet, Platform } from "react-native";
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES } from "@/constants/theme";
+
+// Import your screens
+import HomeScreen from "../screens/HomeScreen";
+import WardrobeScreen from "../screens/WardrobeScreen";
+import GenerateScreen from "../screens/GenerateScreen";
+import CalendarScreen from "../screens/CalendarScreen";
+import ProfileScreen from "../screens/ProfileScreen";
+
+const Tab = createBottomTabNavigator();
+
+export default function MainTabs() {
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarShowLabel: false, // No text labels = Premium
+        tabBarStyle: {
+          position: "absolute",
+          bottom: 0,
+          left: 0,
+          right: 0,
+          backgroundColor: isDark ? "rgba(5,5,5,0.9)" : "rgba(253,253,253,0.9)", // Glass effect
+          borderTopWidth: 1,
+          borderTopColor: theme.colors.border,
+          height: Platform.OS === "ios" ? 85 : 65,
+          paddingTop: 12,
+          elevation: 0,
+        },
+        tabBarActiveTintColor: theme.colors.text,
+        tabBarInactiveTintColor: theme.colors.textSecondary,
+      }}
+    >
+      <Tab.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? "grid" : "grid-outline"} size={22} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Wardrobe"
+        component={WardrobeScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? "shirt" : "shirt-outline"} size={24} color={color} />
+          ),
+        }}
+      />
+      
+      {/* The Studio (Center) */}
+      <Tab.Screen
+        name="Generate"
+        component={GenerateScreen}
+        options={{
+          tabBarIcon: ({ focused }) => (
+            <View style={[
+              styles.centerButton, 
+              { 
+                backgroundColor: focused ? theme.colors.text : theme.colors.surfaceCard,
+                borderColor: theme.colors.border,
+              }
+            ]}>
+              <Ionicons 
+                name="sparkles" 
+                size={20} 
+                color={focused ? theme.colors.textInverse : theme.colors.text} 
+              />
+            </View>
+          ),
+        }}
+      />
+
+      <Tab.Screen
+        name="Calendar"
+        component={CalendarScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? "calendar" : "calendar-clear-outline"} size={22} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? "person" : "person-outline"} size={22} color={color} />
+          ),
+        }}
+      />
+    </Tab.Navigator>
+  );
+}
+
+const styles = StyleSheet.create({
+  centerButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 1,
+    marginTop: -4,
+  },
+});
+
+2. client/screens/GenerateScreen.tsx (The AI Stylist)
+Replaces your existing GenerateScreen.tsx. It keeps all your logic (Gender, Layers, Parallel API Calls) but presents it in a minimalist "Studio" interface.
+import React, { useEffect, useState, useCallback } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Image,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Linking,
+  Platform,
+  Dimensions,
+} from "react-native";
+import { useNavigation } from "@react-navigation/native";
+import { useQuery } from "@tanstack/react-query";
+import { Ionicons } from "@expo/vector-icons";
+import { getAuthClient, checkAuthStatus } from "../lib/authClient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY, SPACING } from "@/constants/theme";
+import * as Haptics from "expo-haptics";
+
+// --- TYPES (Kept from your original file) ---
+const { width } = Dimensions.get("window");
+type StyleType = "Streetwear" | "Sporty" | "Minimal" | "Casual" | "Smart Casual" | "Formal";
+const STYLE_OPTIONS: StyleType[] = ["Streetwear", "Sporty", "Minimal", "Casual", "Smart Casual", "Formal"];
+
+// --- COMPONENTS ---
+
+// 1. Minimal Chip (For Gender/Layers)
+const StudioChip = ({ label, selected, onPress, theme }: any) => (
+  <TouchableOpacity
+    onPress={() => {
+      Haptics.selectionAsync();
+      onPress();
+    }}
+    style={[
+      styles.chip,
+      { 
+        borderColor: theme.colors.border,
+        backgroundColor: selected ? theme.colors.text : "transparent"
+      }
+    ]}
+  >
+    <Text style={[
+      styles.chipText,
+      { color: selected ? theme.colors.textInverse : theme.colors.textSecondary }
+    ]}>
+      {label}
+    </Text>
+  </TouchableOpacity>
+);
+
+// 2. Wardrobe Item Selection Card
+const SelectionCard = ({ item, selected, onPress, theme }: any) => (
+  <TouchableOpacity 
+    onPress={() => {
+      Haptics.selectionAsync();
+      onPress();
+    }}
+    style={[
+      styles.itemCard,
+      { 
+        borderColor: selected ? theme.colors.text : theme.colors.border,
+        backgroundColor: theme.colors.surfaceCard
+      }
+    ]}
+  >
+    {item.imageUrl ? (
+      <Image source={{ uri: item.imageUrl }} style={styles.itemImage} resizeMode="cover" />
+    ) : (
+      <View style={styles.itemPlaceholder}>
+        <Ionicons name="shirt-outline" size={20} color={theme.colors.textSecondary} />
+      </View>
+    )}
+    {selected && (
+      <View style={[styles.checkBadge, { backgroundColor: theme.colors.text }]}>
+        <Ionicons name="checkmark" size={12} color={theme.colors.textInverse} />
+      </View>
+    )}
+  </TouchableOpacity>
+);
+
+export default function GenerateScreen() {
+  const navigation = useNavigation<any>();
+  const insets = useSafeAreaInsets();
+  const client = getAuthClient();
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+
+  // --- STATE (Preserving your logic) ---
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [selectedGender, setSelectedGender] = useState<"male" | "female">("female");
+  const [selectedItems, setSelectedItems] = useState<string[]>([]);
+  const [desiredLayerCount, setDesiredLayerCount] = useState<number | null>(null);
+  const [generatedOutfits, setGeneratedOutfits] = useState<any[]>([]);
+  const [showOutfitModal, setShowOutfitModal] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  
+  // --- DATA FETCHING ---
+  useEffect(() => { checkAuthStatus().then(setIsAuthenticated); }, []);
+  
+  const { data: wardrobeItems = [], isLoading: isLoadingWardrobe } = useQuery({
+    queryKey: ["/api/wardrobe"],
+    queryFn: async () => (await client.get("/api/wardrobe")).data,
+    enabled: isAuthenticated,
+  });
+
+  // --- HANDLERS ---
+  const toggleItemSelection = useCallback((itemId: string) => {
+    setSelectedItems((prev) => {
+      if (prev.includes(itemId)) return prev.filter((id) => id !== itemId);
+      if (prev.length >= 20) {
+        Alert.alert("Studio Limit", "Maximum 20 items allowed for curation.");
+        return prev;
+      }
+      return [...prev, itemId];
+    });
+  }, []);
+
+  const generateStyleOutfit = async (style: StyleType) => {
+    // ... (Keep your exact logic for preparing data) ...
+    const itemsToSend = selectedItems.map((id) => {
+      const item = wardrobeItems.find((w: any) => w.id === id);
+      return item ? { ...item, isSelected: true } : null;
+    }).filter(Boolean);
+
+    try {
+      const response = await client.post("/api/outfits/generate", {
+        selectedItems: itemsToSend,
+        style,
+        gender: selectedGender,
+        desiredLayerCount
+      });
+      return { style, ...response.data };
+    } catch (e) {
+      console.log(e);
+      return null;
+    }
+  };
+
+  const handleGenerate = async () => {
+    if (selectedItems.length === 0) return Alert.alert("Select Items", "Please select at least 1 item.");
+    
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsGenerating(true);
+    setGeneratedOutfits([]);
+    setShowOutfitModal(true);
+
+    // Parallel Generation Logic
+    const promises = STYLE_OPTIONS.map(async (style) => {
+      const result = await generateStyleOutfit(style);
+      if (result) setGeneratedOutfits(prev => [...prev, result]);
+    });
+
+    await Promise.all(promises);
+    setIsGenerating(false);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
+
+  const openBuyLink = (url: string) => Linking.openURL(url);
+
+  // --- RENDER ---
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot, paddingTop: insets.top }]}>
+      
+      {/* Header */}
+      <View style={styles.header}>
+        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>THE STUDIO</Text>
+        <Text style={[styles.headerSubtitle, { color: theme.colors.textSecondary }]}>
+          CURATE YOUR LOOK
+        </Text>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        
+        {/* Step 1: Preferences */}
+        <View style={styles.section}>
+          <Text style={[styles.label, { color: theme.colors.textSecondary }]}>01 / PREFERENCES</Text>
+          <View style={styles.row}>
+            <StudioChip label="WOMEN'S" selected={selectedGender === "female"} onPress={() => setSelectedGender("female")} theme={theme} />
+            <StudioChip label="MEN'S" selected={selectedGender === "male"} onPress={() => setSelectedGender("male")} theme={theme} />
+          </View>
+          <View style={[styles.row, { marginTop: 12 }]}>
+            <StudioChip label="AUTO LAYERS" selected={desiredLayerCount === null} onPress={() => setDesiredLayerCount(null)} theme={theme} />
+            {[1, 2, 3].map(n => (
+              <StudioChip key={n} label={`${n} LAYER`} selected={desiredLayerCount === n} onPress={() => setDesiredLayerCount(n)} theme={theme} />
+            ))}
+          </View>
+        </View>
+
+        {/* Step 2: Selection */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>02 / SELECT ITEMS</Text>
+            <Text style={[styles.count, { color: theme.colors.text }]}>{selectedItems.length} / 20</Text>
+          </View>
+          
+          {isLoadingWardrobe ? (
+            <ActivityIndicator color={theme.colors.text} />
+          ) : (
+            <View style={styles.grid}>
+              {wardrobeItems.map((item: any) => (
+                <SelectionCard 
+                  key={item.id} 
+                  item={item} 
+                  selected={selectedItems.includes(item.id)} 
+                  onPress={() => toggleItemSelection(item.id)} 
+                  theme={theme}
+                />
+              ))}
+            </View>
+          )}
+        </View>
+
+      </ScrollView>
+
+      {/* Footer Action */}
+      <View style={[styles.footer, { 
+        backgroundColor: theme.colors.backgroundRoot, 
+        borderTopColor: theme.colors.border,
+        paddingBottom: insets.bottom + 80 // Clear tabs
+      }]}>
+        <TouchableOpacity 
+          style={[
+            styles.generateButton, 
+            { backgroundColor: selectedItems.length > 0 ? theme.colors.text : theme.colors.border }
+          ]}
+          onPress={handleGenerate}
+          disabled={selectedItems.length === 0}
+        >
+          <Text style={[styles.generateText, { color: theme.colors.textInverse }]}>
+            START CURATION
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* --- RESULTS MODAL (THE LOOKBOOK) --- */}
+      <Modal visible={showOutfitModal} animationType="slide" presentationStyle="pageSheet">
+        <View style={[styles.modalContainer, { backgroundColor: theme.colors.backgroundRoot }]}>
+          
+          {/* Modal Header */}
+          <View style={styles.modalHeader}>
+            <Text style={[styles.modalTitle, { color: theme.colors.text }]}>THE EDIT</Text>
+            <TouchableOpacity onPress={() => setShowOutfitModal(false)}>
+              <Ionicons name="close" size={24} color={theme.colors.text} />
+            </TouchableOpacity>
+          </View>
+
+          {isGenerating && generatedOutfits.length === 0 ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color={theme.colors.text} />
+              <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>
+                Analyzing silhouettes...
+              </Text>
+            </View>
+          ) : (
+            <ScrollView contentContainerStyle={styles.resultsScroll}>
+              {generatedOutfits.map((outfit, index) => (
+                <View key={index} style={[styles.lookCard, { borderColor: theme.colors.border }]}>
+                  
+                  {/* Style Header */}
+                  <View style={styles.lookHeader}>
+                    <Text style={[styles.lookStyle, { color: theme.colors.text }]}>{outfit.style.toUpperCase()}</Text>
+                    {outfit.compatible ? (
+                      <Ionicons name="checkmark-circle-outline" size={18} color={theme.colors.success} />
+                    ) : (
+                      <Ionicons name="alert-circle-outline" size={18} color={theme.colors.error} />
+                    )}
+                  </View>
+
+                  <Text style={[styles.lookReason, { color: theme.colors.textSecondary }]}>
+                    {outfit.compatibilityReason}
+                  </Text>
+
+                  {/* Items Horizontal Scroll */}
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.piecesScroll}>
+                    {outfit.pieces.map((piece: any, i: number) => (
+                      <View key={i} style={styles.pieceCard}>
+                        <View style={[styles.pieceImageContainer, { backgroundColor: theme.colors.surfaceCard }]}>
+                          {piece.imageUrl ? (
+                            <Image source={{ uri: piece.imageUrl }} style={styles.pieceImage} />
+                          ) : (
+                            <Ionicons name="shirt-outline" size={20} color={theme.colors.textSecondary} />
+                          )}
+                        </View>
+                        <Text style={[styles.pieceName, { color: theme.colors.text }]} numberOfLines={1}>
+                          {piece.name}
+                        </Text>
+                        
+                        {/* Buy Button if AI Suggested */}
+                        {!piece.isUserSelected && piece.buyUrl && (
+                          <TouchableOpacity 
+                            style={styles.buyLink}
+                            onPress={() => openBuyLink(piece.buyUrl)}
+                          >
+                            <Text style={[styles.buyText, { color: theme.colors.textSecondary }]}>SHOP</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))}
+                  </ScrollView>
+                </View>
+              ))}
+              <View style={{ height: 50 }} />
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: { padding: SPACING.l, paddingBottom: SPACING.m },
+  headerTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 32, letterSpacing: 2 },
+  headerSubtitle: { fontSize: 10, letterSpacing: 2, marginTop: 4 },
+  
+  scrollContent: { padding: SPACING.l },
+  section: { marginBottom: SPACING.xl },
+  sectionHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: SPACING.m },
+  label: { fontSize: 11, letterSpacing: 1.5, fontWeight: "600", marginBottom: 12 },
+  count: { fontSize: 12, fontFamily: TYPOGRAPHY.serif },
+  
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { borderWidth: 1, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 2 },
+  chipText: { fontSize: 11, letterSpacing: 1, fontWeight: "600" },
+
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  itemCard: { width: (width - 48 - 24) / 3, height: 100, borderWidth: 1, justifyContent: "center", alignItems: "center" },
+  itemImage: { width: "100%", height: "100%" },
+  itemPlaceholder: { flex: 1, justifyContent: "center", alignItems: "center" },
+  checkBadge: { position: "absolute", top: 4, right: 4, width: 16, height: 16, borderRadius: 8, justifyContent: "center", alignItems: "center" },
+
+  footer: { padding: SPACING.l, borderTopWidth: 1, position: "absolute", bottom: 0, width: "100%" },
+  generateButton: { height: 56, justifyContent: "center", alignItems: "center", borderRadius: 2 },
+  generateText: { fontSize: 14, letterSpacing: 2, fontWeight: "700" },
+
+  // Modal Styles
+  modalContainer: { flex: 1, paddingTop: 20 },
+  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: SPACING.l, borderBottomWidth: 1, borderBottomColor: "#eee" },
+  modalTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 20, letterSpacing: 2 },
+  
+  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
+  loadingText: { marginTop: 16, letterSpacing: 1 },
+
+  resultsScroll: { padding: SPACING.l },
+  lookCard: { borderWidth: 1, padding: SPACING.m, marginBottom: SPACING.l },
+  lookHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
+  lookStyle: { fontSize: 14, fontWeight: "700", letterSpacing: 1 },
+  lookReason: { fontSize: 12, lineHeight: 18, marginBottom: 16, fontStyle: 'italic' },
+  
+  piecesScroll: { flexDirection: "row" },
+  pieceCard: { width: 100, marginRight: 12 },
+  pieceImageContainer: { width: 100, height: 100, marginBottom: 8, justifyContent: "center", alignItems: "center" },
+  pieceImage: { width: "100%", height: "100%" },
+  pieceName: { fontSize: 11, fontWeight: "500" },
+  buyLink: { marginTop: 4 },
+  buyText: { fontSize: 10, textDecorationLine: "underline", fontWeight: "700" },
+});
+
+3. client/screens/AnalyticsScreen.tsx (Updated to match Premium Theme)
+Replaces your existing AnalyticsScreen.tsx.
+import React from "react";
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useQuery } from "@tanstack/react-query";
+import { getAuthClient } from "../lib/authClient";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY, SPACING } from "@/constants/theme";
+
+export default function AnalyticsScreen() {
+  const insets = useSafeAreaInsets();
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+  const client = getAuthClient();
+
+  const { data, isLoading, refetch, isRefetching } = useQuery({
+    queryKey: ["/api/analytics"],
+    queryFn: async () => (await client.get("/api/analytics")).data
+  });
+
+  if (isLoading) return <View style={[styles.container, styles.centered, { backgroundColor: theme.colors.backgroundRoot }]}><ActivityIndicator color={theme.colors.text} /></View>;
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot }]}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 20 }]} refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}>
+        <Text style={[styles.title, { color: theme.colors.text }]}>INSIGHTS</Text>
+        
+        {/* KPI CARDS */}
+        <View style={styles.kpiRow}>
+           <View style={[styles.kpiCard, { borderColor: theme.colors.border }]}>
+             <Text style={[styles.kpiLabel, { color: theme.colors.textSecondary }]}>TOTAL ITEMS</Text>
+             <Text style={[styles.kpiValue, { color: theme.colors.text }]}>{data?.summary?.totalItems || 0}</Text>
+           </View>
+           <View style={[styles.kpiCard, { borderColor: theme.colors.border }]}>
+             <Text style={[styles.kpiLabel, { color: theme.colors.textSecondary }]}>OUTFITS</Text>
+             <Text style={[styles.kpiValue, { color: theme.colors.text }]}>{data?.summary?.totalOutfits || 0}</Text>
+           </View>
+        </View>
+
+        {/* CATEGORIES - Thin Bar Chart */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Category Distribution</Text>
+          {(data?.categoryDistribution || []).map((item: any) => (
+            <View key={item.category} style={styles.barRow}>
+              <View style={styles.barInfo}>
+                <Text style={[styles.barLabel, { color: theme.colors.text }]}>{item.category}</Text>
+                <Text style={[styles.barCount, { color: theme.colors.textSecondary }]}>{item.count}</Text>
+              </View>
+              <View style={[styles.track, { backgroundColor: theme.colors.surfaceCard }]}>
+                <View style={[styles.fill, { width: `${item.percentage}%`, backgroundColor: theme.colors.text }]} />
+              </View>
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  centered: { justifyContent: "center", alignItems: "center" },
+  content: { padding: SPACING.l, paddingBottom: 100 },
+  title: { fontFamily: TYPOGRAPHY.serif, fontSize: 32, marginBottom: SPACING.xl, letterSpacing: 1 },
+  kpiRow: { flexDirection: "row", gap: SPACING.m, marginBottom: SPACING.xl },
+  kpiCard: { flex: 1, borderWidth: 1, padding: SPACING.m, alignItems: "center" },
+  kpiLabel: { fontSize: 10, letterSpacing: 1, marginBottom: 8 },
+  kpiValue: { fontFamily: TYPOGRAPHY.serif, fontSize: 32 },
+  section: { marginBottom: SPACING.xl },
+  sectionTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 18, marginBottom: SPACING.m },
+  barRow: { marginBottom: SPACING.m },
+  barInfo: { flexDirection: "row", justifyContent: "space-between", marginBottom: 4 },
+  barLabel: { fontSize: 12, letterSpacing: 0.5 },
+  barCount: { fontSize: 12 },
+  track: { height: 1, width: "100%", marginTop: 4 },
+  fill: { height: 2, marginTop: -1 },
+});
+
+How to Apply:
+Use the shell script below to generate these files instantly.
+#!/bin/bash
+
+echo "Creating client/navigation/MainTabs.tsx..."
+mkdir -p client/navigation
+cat > client/navigation/MainTabs.tsx << 'EOF'
+import React from "react";
+import { View, StyleSheet, Platform } from "react-native";
+import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
+import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES } from "@/constants/theme";
+
+// Import your screens
+import HomeScreen from "../screens/HomeScreen";
+import WardrobeScreen from "../screens/WardrobeScreen";
+import GenerateScreen from "../screens/GenerateScreen";
+import CalendarScreen from "../screens/CalendarScreen";
+import ProfileScreen from "../screens/ProfileScreen";
+
+const Tab = createBottomTabNavigator();
+
+export default function MainTabs() {
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarShowLabel: false, // No text labels = Premium
+        tabBarStyle: {
+          position: "absolute",
+          bottom: 0,
+          left: 0,
+          right: 0,
+          backgroundColor: isDark ? "rgba(5,5,5,0.9)" : "rgba(253,253,253,0.9)", // Glass effect
+          borderTopWidth: 1,
+          borderTopColor: theme.colors.border,
+          height: Platform.OS === "ios" ? 85 : 65,
+          paddingTop: 12,
+          elevation: 0,
+        },
+        tabBarActiveTintColor: theme.colors.text,
+        tabBarInactiveTintColor: theme.colors.textSecondary,
+      }}
+    >
+      <Tab.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? "grid" : "grid-outline"} size={22} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Wardrobe"
+        component={WardrobeScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? "shirt" : "shirt-outline"} size={24} color={color} />
+          ),
+        }}
+      />
+      
+      {/* The Studio (Center) */}
+      <Tab.Screen
+        name="Generate"
+        component={GenerateScreen}
+        options={{
+          tabBarIcon: ({ focused }) => (
+            <View style={[
+              styles.centerButton, 
+              { 
+                backgroundColor: focused ? theme.colors.text : theme.colors.surfaceCard,
+                borderColor: theme.colors.border,
+              }
+            ]}>
+              <Ionicons 
+                name="sparkles" 
+                size={20} 
+                color={focused ? theme.colors.textInverse : theme.colors.text} 
+              />
+            </View>
+          ),
+        }}
+      />
+
+      <Tab.Screen
+        name="Calendar"
+        component={CalendarScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? "calendar" : "calendar-clear-outline"} size={22} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? "person" : "person-outline"} size={22} color={color} />
+          ),
+        }}
+      />
+    </Tab.Navigator>
+  );
+}
+
+const styles = StyleSheet.create({
+  centerButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 1,
+    marginTop: -4,
+  },
+});
+EOF
+
+echo "Creating client/screens/GenerateScreen.tsx..."
+cat > client/screens/GenerateScreen.tsx << 'EOF'
+import React, { useEffect, useState, useCallback } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Image,
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Linking,
+  Dimensions,
+} from "react-native";
+import { useNavigation } from "@react-navigation/native";
+import { useQuery } from "@tanstack/react-query";
+import { Ionicons } from "@expo/vector-icons";
+import { getAuthClient, checkAuthStatus } from "../lib/authClient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY, SPACING } from "@/constants/theme";
+import * as Haptics from "expo-haptics";
+
+const { width } = Dimensions.get("window");
+type StyleType = "Streetwear" | "Sporty" | "Minimal" | "Casual" | "Smart Casual" | "Formal";
+const STYLE_OPTIONS: StyleType[] = ["Streetwear", "Sporty", "Minimal", "Casual", "Smart Casual", "Formal"];
+
+const StudioChip = ({ label, selected, onPress, theme }: any) => (
+  <TouchableOpacity
+    onPress={() => {
+      Haptics.selectionAsync();
+      onPress();
+    }}
+    style={[
+      styles.chip,
+      { 
+        borderColor: theme.colors.border,
+        backgroundColor: selected ? theme.colors.text : "transparent"
+      }
+    ]}
+  >
+    <Text style={[
+      styles.chipText,
+      { color: selected ? theme.colors.textInverse : theme.colors.textSecondary }
+    ]}>
+      {label}
+    </Text>
+  </TouchableOpacity>
+);
+
+const SelectionCard = ({ item, selected, onPress, theme }: any) => (
+  <TouchableOpacity 
+    onPress={() => {
+      Haptics.selectionAsync();
+      onPress();
+    }}
+    style={[
+      styles.itemCard,
+      { 
+        borderColor: selected ? theme.colors.text : theme.colors.border,
+        backgroundColor: theme.colors.surfaceCard
+      }
+    ]}
+  >
+    {item.imageUrl ? (
+      <Image source={{ uri: item.imageUrl }} style={styles.itemImage} resizeMode="cover" />
+    ) : (
+      <View style={styles.itemPlaceholder}>
+        <Ionicons name="shirt-outline" size={20} color={theme.colors.textSecondary} />
+      </View>
+    )}
+    {selected && (
+      <View style={[styles.checkBadge, { backgroundColor: theme.colors.text }]}>
+        <Ionicons name="checkmark" size={12} color={theme.colors.textInverse} />
+      </View>
+    )}
+  </TouchableOpacity>
+);
+
+export default function GenerateScreen() {
+  const navigation = useNavigation<any>();
+  const insets = useSafeAreaInsets();
+  const client = getAuthClient();
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [selectedGender, setSelectedGender] = useState<"male" | "female">("female");
+  const [selectedItems, setSelectedItems] = useState<string[]>([]);
+  const [desiredLayerCount, setDesiredLayerCount] = useState<number | null>(null);
+  const [generatedOutfits, setGeneratedOutfits] = useState<any[]>([]);
+  const [showOutfitModal, setShowOutfitModal] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  
+  useEffect(() => { checkAuthStatus().then(setIsAuthenticated); }, []);
+  
+  const { data: wardrobeItems = [], isLoading: isLoadingWardrobe } = useQuery({
+    queryKey: ["/api/wardrobe"],
+    queryFn: async () => (await client.get("/api/wardrobe")).data,
+    enabled: isAuthenticated,
+  });
+
+  const toggleItemSelection = useCallback((itemId: string) => {
+    setSelectedItems((prev) => {
+      if (prev.includes(itemId)) return prev.filter((id) => id !== itemId);
+      if (prev.length >= 20) {
+        Alert.alert("Studio Limit", "Maximum 20 items allowed for curation.");
+        return prev;
+      }
+      return [...prev, itemId];
+    });
+  }, []);
+
+  const generateStyleOutfit = async (style: StyleType) => {
+    const itemsToSend = selectedItems.map((id) => {
+      const item = wardrobeItems.find((w: any) => w.id === id);
+      return item ? { ...item, isSelected: true } : null;
+    }).filter(Boolean);
+
+    try {
+      const response = await client.post("/api/outfits/generate", {
+        selectedItems: itemsToSend,
+        style,
+        gender: selectedGender,
+        desiredLayerCount
+      });
+      return { style, ...response.data };
+    } catch (e) {
+      console.log(e);
+      return null;
+    }
+  };
+
+  const handleGenerate = async () => {
+    if (selectedItems.length === 0) return Alert.alert("Select Items", "Please select at least 1 item.");
+    
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsGenerating(true);
+    setGeneratedOutfits([]);
+    setShowOutfitModal(true);
+
+    const promises = STYLE_OPTIONS.map(async (style) => {
+      const result = await generateStyleOutfit(style);
+      if (result) setGeneratedOutfits(prev => [...prev, result]);
+    });
+
+    await Promise.all(promises);
+    setIsGenerating(false);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  };
+
+  const openBuyLink = (url: string) => Linking.openURL(url);
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot, paddingTop: insets.top }]}>
+      
+      <View style={styles.header}>
+        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>THE STUDIO</Text>
+        <Text style={[styles.headerSubtitle, { color: theme.colors.textSecondary }]}>
+          CURATE YOUR LOOK
+        </Text>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        
+        <View style={styles.section}>
+          <Text style={[styles.label, { color: theme.colors.textSecondary }]}>01 / PREFERENCES</Text>
+          <View style={styles.row}>
+            <StudioChip label="WOMEN'S" selected={selectedGender === "female"} onPress={() => setSelectedGender("female")} theme={theme} />
+            <StudioChip label="MEN'S" selected={selectedGender === "male"} onPress={() => setSelectedGender("male")} theme={theme} />
+          </View>
+          <View style={[styles.row, { marginTop: 12 }]}>
+            <StudioChip label="AUTO LAYERS" selected={desiredLayerCount === null} onPress={() => setDesiredLayerCount(null)} theme={theme} />
+            {[1, 2, 3].map(n => (
+              <StudioChip key={n} label={`${n} LAYER`} selected={desiredLayerCount === n} onPress={() => setDesiredLayerCount(n)} theme={theme} />
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>02 / SELECT ITEMS</Text>
+            <Text style={[styles.count, { color: theme.colors.text }]}>{selectedItems.length} / 20</Text>
+          </View>
+          
+          {isLoadingWardrobe ? (
+            <ActivityIndicator color={theme.colors.text} />
+          ) : (
+            <View style={styles.grid}>
+              {wardrobeItems.map((item: any) => (
+                <SelectionCard 
+                  key={item.id} 
+                  item={item} 
+                  selected={selectedItems.includes(item.id)} 
+                  onPress={() => toggleItemSelection(item.id)} 
+                  theme={theme}
+                />
+              ))}
+            </View>
+          )}
+        </View>
+
+      </ScrollView>
+
+      <View style={[styles.footer, { 
+        backgroundColor: theme.colors.backgroundRoot, 
+        borderTopColor: theme.colors.border,
+        paddingBottom: insets.bottom + 80 
+      }]}>
+        <TouchableOpacity 
+          style={[
+            styles.generateButton, 
+            { backgroundColor: selectedItems.length > 0 ? theme.colors.text : theme.colors.border }
+          ]}
+          onPress={handleGenerate}
+          disabled={selectedItems.length === 0}
+        >
+          <Text style={[styles.generateText, { color: theme.colors.textInverse }]}>
+            START CURATION
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <Modal visible={showOutfitModal} animationType="slide" presentationStyle="pageSheet">
+        <View style={[styles.modalContainer, { backgroundColor: theme.colors.backgroundRoot }]}>
+          
+          <View style={styles.modalHeader}>
+            <Text style={[styles.modalTitle, { color: theme.colors.text }]}>THE EDIT</Text>
+            <TouchableOpacity onPress={() => setShowOutfitModal(false)}>
+              <Ionicons name="close" size={24} color={theme.colors.text} />
+            </TouchableOpacity>
+          </View>
+
+          {isGenerating && generatedOutfits.length === 0 ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color={theme.colors.text} />
+              <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>
+                Analyzing silhouettes...
+              </Text>
+            </View>
+          ) : (
+            <ScrollView contentContainerStyle={styles.resultsScroll}>
+              {generatedOutfits.map((outfit, index) => (
+                <View key={index} style={[styles.lookCard, { borderColor: theme.colors.border }]}>
+                  
+                  <View style={styles.lookHeader}>
+                    <Text style={[styles.lookStyle, { color: theme.colors.text }]}>{outfit.style.toUpperCase()}</Text>
+                    {outfit.compatible ? (
+                      <Ionicons name="checkmark-circle-outline" size={18} color={theme.colors.success} />
+                    ) : (
+                      <Ionicons name="alert-circle-outline" size={18} color={theme.colors.error} />
+                    )}
+                  </View>
+
+                  <Text style={[styles.lookReason, { color: theme.colors.textSecondary }]}>
+                    {outfit.compatibilityReason}
+                  </Text>
+
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.piecesScroll}>
+                    {outfit.pieces.map((piece: any, i: number) => (
+                      <View key={i} style={styles.pieceCard}>
+                        <View style={[styles.pieceImageContainer, { backgroundColor: theme.colors.surfaceCard }]}>
+                          {piece.imageUrl ? (
+                            <Image source={{ uri: piece.imageUrl }} style={styles.pieceImage} />
+                          ) : (
+                            <Ionicons name="shirt-outline" size={20} color={theme.colors.textSecondary} />
+                          )}
+                        </View>
+                        <Text style={[styles.pieceName, { color: theme.colors.text }]} numberOfLines={1}>
+                          {piece.name}
+                        </Text>
+                        
+                        {!piece.isUserSelected && piece.buyUrl && (
+                          <TouchableOpacity 
+                            style={styles.buyLink}
+                            onPress={() => openBuyLink(piece.buyUrl)}
+                          >
+                            <Text style={[styles.buyText, { color: theme.colors.textSecondary }]}>SHOP</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))}
+                  </ScrollView>
+                </View>
+              ))}
+              <View style={{ height: 50 }} />
+            </ScrollView>
+          )}
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: { padding: SPACING.l, paddingBottom: SPACING.m },
+  headerTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 32, letterSpacing: 2 },
+  headerSubtitle: { fontSize: 10, letterSpacing: 2, marginTop: 4 },
+  
+  scrollContent: { padding: SPACING.l },
+  section: { marginBottom: SPACING.xl },
+  sectionHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: SPACING.m },
+  label: { fontSize: 11, letterSpacing: 1.5, fontWeight: "600", marginBottom: 12 },
+  count: { fontSize: 12, fontFamily: TYPOGRAPHY.serif },
+  
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { borderWidth: 1, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 2 },
+  chipText: { fontSize: 11, letterSpacing: 1, fontWeight: "600" },
+
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  itemCard: { width: (width - 48 - 24) / 3, height: 100, borderWidth: 1, justifyContent: "center", alignItems: "center" },
+  itemImage: { width: "100%", height: "100%" },
+  itemPlaceholder: { flex: 1, justifyContent: "center", alignItems: "center" },
+  checkBadge: { position: "absolute", top: 4, right: 4, width: 16, height: 16, borderRadius: 8, justifyContent: "center", alignItems: "center" },
+
+  footer: { padding: SPACING.l, borderTopWidth: 1, position: "absolute", bottom: 0, width: "100%" },
+  generateButton: { height: 56, justifyContent: "center", alignItems: "center", borderRadius: 2 },
+  generateText: { fontSize: 14, letterSpacing: 2, fontWeight: "700" },
+
+  modalContainer: { flex: 1, paddingTop: 20 },
+  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: SPACING.l, borderBottomWidth: 1, borderBottomColor: "#eee" },
+  modalTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 20, letterSpacing: 2 },
+  
+  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
+  loadingText: { marginTop: 16, letterSpacing: 1 },
+
+  resultsScroll: { padding: SPACING.l },
+  lookCard: { borderWidth: 1, padding: SPACING.m, marginBottom: SPACING.l },
+  lookHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
+  lookStyle: { fontSize: 14, fontWeight: "700", letterSpacing: 1 },
+  lookReason: { fontSize: 12, lineHeight: 18, marginBottom: 16, fontStyle: "italic" },
+  
+  piecesScroll: { flexDirection: "row" },
+  pieceCard: { width: 100, marginRight: 12 },
+  pieceImageContainer: { width: 100, height: 100, marginBottom: 8, justifyContent: "center", alignItems: "center" },
+  pieceImage: { width: "100%", height: "100%" },
+  pieceName: { fontSize: 11, fontWeight: "500" },
+  buyLink: { marginTop: 4 },
+  buyText: { fontSize: 10, textDecorationLine: "underline", fontWeight: "700" },
+});
+EOF
+
+echo "Creating client/screens/AnalyticsScreen.tsx..."
+cat > client/screens/AnalyticsScreen.tsx << 'EOF'
+import React from "react";
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useQuery } from "@tanstack/react-query";
+import { getAuthClient } from "../lib/authClient";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY, SPACING } from "@/constants/theme";
+
+export default function AnalyticsScreen() {
+  const insets = useSafeAreaInsets();
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+  const client = getAuthClient();
+
+  const { data, isLoading, refetch, isRefetching } = useQuery({
+    queryKey: ["/api/analytics"],
+    queryFn: async () => (await client.get("/api/analytics")).data
+  });
+
+  if (isLoading) return <View style={[styles.container, styles.centered, { backgroundColor: theme.colors.backgroundRoot }]}><ActivityIndicator color={theme.colors.text} /></View>;
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot }]}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 20 }]} refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}>
+        <Text style={[styles.title, { color: theme.colors.text }]}>INSIGHTS</Text>
+        
+        <View style={styles.kpiRow}>
+           <View style={[styles.kpiCard, { borderColor: theme.colors.border }]}>
+             <Text style={[styles.kpiLabel, { color: theme.colors.textSecondary }]}>TOTAL ITEMS</Text>
+             <Text style={[styles.kpiValue, { color: theme.colors.text }]}>{data?.summary?.totalItems || 0}</Text>
+           </View>
+           <View style={[styles.kpiCard, { borderColor: theme.colors.border }]}>
+             <Text style={[styles.kpiLabel, { color: theme.colors.textSecondary }]}>OUTFITS</Text>
+             <Text style={[styles.kpiValue, { color: theme.colors.text }]}>{data?.summary?.totalOutfits || 0}</Text>
+           </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Category Distribution</Text>
+          {(data?.categoryDistribution || []).map((item: any) => (
+            <View key={item.category} style={styles.barRow}>
+              <View style={styles.barInfo}>
+                <Text style={[styles.barLabel, { color: theme.colors.text }]}>{item.category}</Text>
+                <Text style={[styles.barCount, { color: theme.colors.textSecondary }]}>{item.count}</Text>
+              </View>
+              <View style={[styles.track, { backgroundColor: theme.colors.surfaceCard }]}>
+                <View style={[styles.fill, { width: `${item.percentage}%`, backgroundColor: theme.colors.text }]} />
+              </View>
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  centered: { justifyContent: "center", alignItems: "center" },
+  content: { padding: SPACING.l, paddingBottom: 100 },
+  title: { fontFamily: TYPOGRAPHY.serif, fontSize: 32, marginBottom: SPACING.xl, letterSpacing: 1 },
+  kpiRow: { flexDirection: "row", gap: SPACING.m, marginBottom: SPACING.xl },
+  kpiCard: { flex: 1, borderWidth: 1, padding: SPACING.m, alignItems: "center" },
+  kpiLabel: { fontSize: 10, letterSpacing: 1, marginBottom: 8 },
+  kpiValue: { fontFamily: TYPOGRAPHY.serif, fontSize: 32 },
+  section: { marginBottom: SPACING.xl },
+  sectionTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 18, marginBottom: SPACING.m },
+  barRow: { marginBottom: SPACING.m },
+  barInfo: { flexDirection: "row", justifyContent: "space-between", marginBottom: 4 },
+  barLabel: { fontSize: 12, letterSpacing: 0.5 },
+  barCount: { fontSize: 12 },
+  track: { height: 1, width: "100%", marginTop: 4 },
+  fill: { height: 2, marginTop: -1 },
+});
+EOF
+
+echo "All remaining pages (Studio, Tabs, Analytics) have been updated to Premium UI."
+

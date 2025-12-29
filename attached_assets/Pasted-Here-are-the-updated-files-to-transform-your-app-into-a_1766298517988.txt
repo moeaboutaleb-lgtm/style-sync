@@ -1,0 +1,723 @@
+Here are the updated files to transform your app into a Premium/Luxury experience. These files replace the existing ones in your codebase.
+1. New Theme System (client/constants/theme.ts)
+This defines the "Quiet Luxury" (Light) and "Midnight" (Dark) aesthetic.
+import { Dimensions, Platform } from "react-native";
+
+const { width, height } = Dimensions.get("window");
+
+// --- 1. CORE PALETTE ---
+// High-end fashion apps use "Off-Black" and "Off-White" to reduce eye strain and look expensive.
+const PALETTE = {
+  // Whites & Off-Whites
+  pureWhite: "#FFFFFF",
+  paper: "#FDFDFD",    // Vogue/Editorial background
+  cream: "#F5F5F0",    // Subtle warmth
+  fog: "#EBEBEB",      // Borders
+
+  // Blacks & Greys
+  pureBlack: "#000000",
+  obsidian: "#050505", // Luxury Dark Mode BG
+  charcoal: "#121212", // Dark Mode Card BG
+  slate: "#2B2B2B",    // Text
+  stone: "#888888",    // Muted Text
+  ash: "#2A2A2A",      // Dark Mode Borders
+
+  // Accents
+  gold: "#D4AF37",     // Subtle metallic accent
+  forest: "#2E5C38",   // Muted success (instead of bright green)
+  crimson: "#8B2E2E",  // Muted error (instead of bright red)
+};
+
+// --- 2. TYPOGRAPHY ---
+// Ensure you load a Serif font (like Playfair Display or Didot) in your App.tsx
+export const TYPOGRAPHY = {
+  serif: Platform.select({ ios: "Didot", android: "serif" }), 
+  sans: Platform.select({ ios: "Helvetica Neue", android: "sans-serif" }),
+};
+
+// --- 3. SPACING & LAYOUT ---
+export const SPACING = {
+  xs: 4, s: 8, m: 16, l: 24, xl: 32, xxl: 48,
+};
+
+// --- 4. THEME DEFINITIONS ---
+
+export const LightTheme = {
+  dark: false,
+  colors: {
+    backgroundRoot: PALETTE.paper,
+    surfaceCard: PALETTE.pureWhite,
+    
+    text: PALETTE.obsidian,
+    textSecondary: PALETTE.stone,
+    textInverse: PALETTE.paper,
+
+    accent: PALETTE.obsidian, // In fashion, black is often the main accent
+    accentSecondary: PALETTE.gold,
+    border: PALETTE.fog,
+    
+    success: PALETTE.forest,
+    error: PALETTE.crimson,
+  },
+  spacing: SPACING,
+  borderRadius: { s: 0, m: 4, l: 8, xl: 12, full: 9999 } // Sharper corners = more premium
+};
+
+export const DarkTheme = {
+  dark: true,
+  colors: {
+    backgroundRoot: PALETTE.obsidian,
+    surfaceCard: PALETTE.charcoal,
+    
+    text: PALETTE.cream, // Cream text on black is easier to read than pure white
+    textSecondary: "#666666",
+    textInverse: PALETTE.obsidian,
+
+    accent: PALETTE.pureWhite, 
+    accentSecondary: PALETTE.gold,
+    border: PALETTE.ash,
+    
+    success: "#4E8C5B", 
+    error: "#CF5B5B",
+  },
+  spacing: SPACING,
+  borderRadius: { s: 0, m: 4, l: 8, xl: 12, full: 9999 }
+};
+
+export const THEMES = {
+  quietLuxury: LightTheme,
+  midnight: DarkTheme,
+};
+
+2. Revamped Home Screen (client/screens/HomeScreen.tsx)
+Replaces the "Dashboard" look with an "Editorial / Magazine" layout.
+import React, { useEffect, useState } from "react";
+import {
+  View,
+  Text,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  Image,
+  StatusBar,
+  Dimensions,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useNavigation } from "@react-navigation/native";
+import * as Haptics from "expo-haptics";
+import { useQuery } from "@tanstack/react-query";
+import { getAuthClient, checkAuthStatus } from "../lib/authClient";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY } from "@/constants/theme";
+
+const { width } = Dimensions.get("window");
+
+export default function HomeScreen() {
+  const navigation = useNavigation<any>();
+  const client = getAuthClient();
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+  useEffect(() => {
+    checkAuthStatus().then(setIsAuthenticated);
+  }, []);
+
+  const handlePress = (route: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    navigation.navigate(route);
+  };
+
+  const { data: user } = useQuery({
+    queryKey: ["/api/auth/user"],
+    queryFn: async () => {
+      const response = await client.get("/api/auth/user");
+      return response.data;
+    },
+    enabled: isAuthenticated,
+  });
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot }]}>
+      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+      
+      {/* Editorial Header */}
+      <View style={[styles.header, { backgroundColor: theme.colors.backgroundRoot }]}>
+        <Text style={[styles.logoText, { color: theme.colors.text }]}>STYLESYNC</Text>
+        <TouchableOpacity onPress={() => handlePress("Calendar")}>
+          <Ionicons name="calendar-clear-outline" size={22} color={theme.colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView 
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 100 }}
+      >
+        {/* HERO SECTION: "The Edit" */}
+        <View style={styles.heroContainer}>
+          <Image 
+            source={{ uri: "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?q=80&w=1000&auto=format&fit=crop" }} 
+            style={styles.heroImage} 
+          />
+          <View style={styles.heroOverlay}>
+             <View style={styles.badge}>
+               <Text style={[styles.badgeText, { color: theme.colors.accent }]}>TODAY'S EDIT</Text>
+             </View>
+             <Text style={[styles.heroTitle, { color: "#FFFFFF" }]}>
+               Transition{"\n"}Essentials
+             </Text>
+             <TouchableOpacity 
+               style={[styles.ctaButton, { backgroundColor: theme.colors.surfaceCard }]}
+               onPress={() => handlePress("Generate")}
+             >
+               <Text style={[styles.ctaText, { color: theme.colors.text }]}>GENERATE LOOK</Text>
+             </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Minimal Navigation Chips */}
+        <View style={styles.navContainer}>
+          {["Wardrobe", "Shop", "Analytics", "Add Item"].map((item) => (
+            <TouchableOpacity 
+              key={item}
+              style={[styles.navChip, { borderColor: theme.colors.border }]}
+              onPress={() => handlePress(item.replace(" ", ""))}
+            >
+              <Text style={[styles.navText, { color: theme.colors.text }]}>{item}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {/* Curated Section */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>Curated For You</Text>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingLeft: 24, gap: 16 }}>
+            {[1, 2, 3].map((i) => (
+              <View key={i} style={styles.collectionCard}>
+                <View style={[styles.collectionImage, { backgroundColor: theme.colors.surfaceCard }]} />
+                <Text style={[styles.collectionTitle, { color: theme.colors.text }]}>Winter 2024</Text>
+                <Text style={[styles.collectionSub, { color: theme.colors.textSecondary }]}>8 Items</Text>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 24,
+    paddingTop: 60,
+    paddingBottom: 16,
+    zIndex: 10,
+  },
+  logoText: {
+    fontFamily: TYPOGRAPHY.serif,
+    fontSize: 20,
+    letterSpacing: 3,
+    fontWeight: "700",
+  },
+  heroContainer: {
+    height: 500,
+    width: width,
+    marginBottom: 32,
+    position: 'relative',
+  },
+  heroImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  heroOverlay: {
+    position: 'absolute',
+    bottom: 0, left: 0, right: 0,
+    padding: 24,
+    paddingBottom: 48,
+    backgroundColor: 'rgba(0,0,0,0.2)',
+  },
+  badge: {
+    backgroundColor: '#FFFFFF',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginBottom: 16,
+  },
+  badgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 1,
+  },
+  heroTitle: {
+    fontFamily: TYPOGRAPHY.serif,
+    fontSize: 42,
+    lineHeight: 46,
+    marginBottom: 24,
+  },
+  ctaButton: {
+    paddingVertical: 16,
+    alignItems: 'center',
+    width: '100%',
+  },
+  ctaText: {
+    fontSize: 13,
+    fontWeight: "600",
+    letterSpacing: 2,
+  },
+  navContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 24,
+    marginBottom: 48,
+  },
+  navChip: {
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 100,
+  },
+  navText: {
+    fontSize: 12,
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+  },
+  section: { marginBottom: 40 },
+  sectionHeader: {
+    paddingHorizontal: 24,
+    marginBottom: 16,
+  },
+  sectionTitle: {
+    fontFamily: TYPOGRAPHY.serif,
+    fontSize: 24,
+  },
+  collectionCard: { width: 160 },
+  collectionImage: {
+    height: 200,
+    width: '100%',
+    marginBottom: 12,
+  },
+  collectionTitle: {
+    fontSize: 14,
+    fontWeight: "500",
+    letterSpacing: 0.5,
+  },
+  collectionSub: { fontSize: 12 },
+});
+
+3. Revamped Calendar Screen (client/screens/CalendarScreen.tsx)
+Replaces the grid with a clean "Lookbook" style agenda.
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  Dimensions,
+  Image,
+} from "react-native";
+import { useQuery } from "@tanstack/react-query";
+import { getAuthClient } from "../lib/authClient";
+import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY } from "@/constants/theme";
+import * as Haptics from "expo-haptics";
+
+const { width } = Dimensions.get("window");
+
+function getDaysInMonth(year: number, month: number) {
+  return new Date(year, month + 1, 0).getDate();
+}
+
+function formatDateKey(date: Date) {
+  return date.toISOString().split("T")[0];
+}
+
+export default function CalendarScreen() {
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+  const client = getAuthClient();
+
+  const [currentDate, setCurrentDate] = useState(new Date());
+  const [selectedDate, setSelectedDate] = useState(new Date());
+
+  // Calendar Logic
+  const year = currentDate.getFullYear();
+  const month = currentDate.getMonth();
+  const daysInMonth = getDaysInMonth(year, month);
+  const startOfMonth = new Date(year, month, 1);
+  const endOfMonth = new Date(year, month + 1, 0);
+
+  const { data: plannedOutfits = [] } = useQuery({
+    queryKey: ["/api/outfits/calendar", year, month],
+    queryFn: async () => {
+      const response = await client.get("/api/outfits/calendar", {
+        params: {
+          startDate: startOfMonth.toISOString(),
+          endDate: endOfMonth.toISOString(),
+        },
+      });
+      return response.data;
+    },
+  });
+
+  const outfitsByDate = plannedOutfits.reduce((acc: any, outfit: any) => {
+    acc[formatDateKey(new Date(outfit.date))] = outfit;
+    return acc;
+  }, {});
+
+  const selectedOutfit = outfitsByDate[formatDateKey(selectedDate)];
+
+  const handleDatePress = (day: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setSelectedDate(new Date(year, month, day));
+  };
+
+  const renderDays = () => {
+    const days = [];
+    for (let i = 1; i <= daysInMonth; i++) {
+      const isSelected = selectedDate.getDate() === i && selectedDate.getMonth() === month;
+      const hasOutfit = !!outfitsByDate[formatDateKey(new Date(year, month, i))];
+      
+      days.push(
+        <TouchableOpacity
+          key={i}
+          style={[
+            styles.dayCell, 
+            isSelected && { backgroundColor: theme.colors.accent },
+            !isSelected && { borderColor: theme.colors.border, borderWidth: 1 }
+          ]}
+          onPress={() => handleDatePress(i)}
+        >
+          <Text style={[
+            styles.dayText, 
+            { color: isSelected ? theme.colors.textInverse : theme.colors.text }
+          ]}>
+            {i}
+          </Text>
+          {hasOutfit && !isSelected && (
+            <View style={[styles.dot, { backgroundColor: theme.colors.text }]} />
+          )}
+        </TouchableOpacity>
+      );
+    }
+    return days;
+  };
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot }]}>
+      {/* Header */}
+      <View style={styles.header}>
+        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
+          {currentDate.toLocaleDateString("en-US", { month: "long", year: "numeric" }).toUpperCase()}
+        </Text>
+        <View style={styles.navButtons}>
+          <TouchableOpacity onPress={() => setCurrentDate(new Date(year, month - 1, 1))}>
+            <Ionicons name="chevron-back" size={20} color={theme.colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setCurrentDate(new Date(year, month + 1, 1))}>
+            <Ionicons name="chevron-forward" size={20} color={theme.colors.text} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false}>
+        {/* Minimal Grid */}
+        <View style={styles.gridContainer}>
+          {renderDays()}
+        </View>
+
+        {/* Selected Day - "Look of the Day" */}
+        <View style={[styles.detailsSection, { borderTopColor: theme.colors.border }]}>
+          <Text style={[styles.dateDetail, { color: theme.colors.textSecondary }]}>
+            {selectedDate.toLocaleDateString("en-US", { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}
+          </Text>
+
+          {selectedOutfit ? (
+            <View style={styles.outfitContainer}>
+              <Text style={[styles.lookTitle, { color: theme.colors.text }]}>
+                {selectedOutfit.outfitName || "Planned Look"}
+              </Text>
+              
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.itemsScroll}>
+                {(selectedOutfit.aiSuggestedPieces || []).map((piece: any, idx: number) => (
+                  <View key={idx} style={styles.itemCard}>
+                    {piece.imageUrl ? (
+                      <Image source={{ uri: piece.imageUrl }} style={styles.itemImage} />
+                    ) : (
+                      <View style={[styles.itemPlaceholder, { backgroundColor: theme.colors.surfaceCard }]}>
+                        <Ionicons name="shirt-outline" size={24} color={theme.colors.textSecondary} />
+                      </View>
+                    )}
+                  </View>
+                ))}
+              </ScrollView>
+              
+              <View style={[styles.styleTag, { borderColor: theme.colors.text }]}>
+                <Text style={[styles.styleTagText, { color: theme.colors.text }]}>
+                  {selectedOutfit.style || "Casual"}
+                </Text>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.emptyState}>
+              <Text style={[styles.emptyText, { color: theme.colors.textSecondary }]}>
+                No look planned for this day.
+              </Text>
+              <TouchableOpacity style={[styles.planButton, { backgroundColor: theme.colors.text }]}>
+                <Text style={[styles.planButtonText, { color: theme.colors.textInverse }]}>
+                  PLAN OUTFIT
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, paddingTop: 60 },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    marginBottom: 24,
+  },
+  headerTitle: {
+    fontFamily: TYPOGRAPHY.serif,
+    fontSize: 18,
+    letterSpacing: 2,
+  },
+  navButtons: { flexDirection: 'row', gap: 24 },
+  gridContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingHorizontal: 24,
+    gap: 8,
+    marginBottom: 40,
+  },
+  dayCell: {
+    width: (width - 48 - (8 * 6)) / 7,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 20, // Circle
+  },
+  dayText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  dot: {
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+    position: 'absolute',
+    bottom: 6,
+  },
+  detailsSection: {
+    padding: 24,
+    borderTopWidth: 1,
+    minHeight: 300,
+  },
+  dateDetail: {
+    fontSize: 12,
+    letterSpacing: 1,
+    marginBottom: 16,
+  },
+  outfitContainer: { gap: 16 },
+  lookTitle: {
+    fontFamily: TYPOGRAPHY.serif,
+    fontSize: 28,
+  },
+  itemsScroll: { flexDirection: 'row' },
+  itemCard: {
+    marginRight: 12,
+    width: 100,
+    height: 120,
+  },
+  itemImage: { width: '100%', height: '100%', resizeMode: 'cover' },
+  itemPlaceholder: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  styleTag: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginTop: 8,
+  },
+  styleTagText: {
+    fontSize: 10,
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+  },
+  emptyState: { paddingVertical: 20 },
+  emptyText: {
+    fontSize: 14,
+    marginBottom: 16,
+    fontFamily: TYPOGRAPHY.serif,
+  },
+  planButton: {
+    paddingVertical: 14,
+    alignItems: 'center',
+    width: 140,
+  },
+  planButtonText: {
+    fontSize: 11,
+    letterSpacing: 1,
+    fontWeight: '600',
+  },
+});
+
+4. Revamped Wardrobe Screen (client/screens/WardrobeScreen.tsx)
+A Masonry-style Archive view.
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  Image,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useQuery } from "@tanstack/react-query";
+import { getAuthClient } from "../lib/authClient";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY } from "@/constants/theme";
+
+// Helper for masonry columns
+const splitIntoColumns = (items: any[]) => {
+  const col1: any[] = [];
+  const col2: any[] = [];
+  items.forEach((item, i) => {
+    if (i % 2 === 0) col1.push(item);
+    else col2.push(item);
+  });
+  return [col1, col2];
+};
+
+export default function WardrobeScreen() {
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+  const [activeCategory, setActiveCategory] = useState("All");
+  const client = getAuthClient();
+
+  const { data: items = [] } = useQuery({
+    queryKey: ["/api/wardrobe"],
+    queryFn: async () => {
+      const response = await client.get("/api/wardrobe");
+      return response.data;
+    },
+  });
+
+  const filteredItems = activeCategory === "All" 
+    ? items 
+    : items.filter((i: any) => i.category === activeCategory);
+
+  const [col1, col2] = splitIntoColumns(filteredItems);
+
+  return (
+    <View style={[styles.container, { backgroundColor: theme.colors.backgroundRoot }]}>
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: theme.colors.text }]}>THE ARCHIVE</Text>
+        <Text style={[styles.subtitle, { color: theme.colors.textSecondary }]}>
+          {filteredItems.length} PIECES
+        </Text>
+      </View>
+
+      <View style={styles.filterBar}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 24, paddingHorizontal: 24 }}>
+          {["All", "Tops", "Bottoms", "Shoes", "Outerwear", "Accessories"].map((cat) => (
+            <TouchableOpacity key={cat} onPress={() => setActiveCategory(cat)}>
+              <Text style={[
+                styles.filterText, 
+                { color: activeCategory === cat ? theme.colors.text : theme.colors.textSecondary }
+              ]}>
+                {cat.toUpperCase()}
+              </Text>
+              {activeCategory === cat && <View style={[styles.activeDot, { backgroundColor: theme.colors.text }]} />}
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        <View style={styles.masonryContainer}>
+          <View style={styles.column}>
+            {col1.map((item: any, idx: number) => (
+              <ItemCard key={idx} item={item} heightIndex={idx} theme={theme} />
+            ))}
+          </View>
+          <View style={styles.column}>
+            {col2.map((item: any, idx: number) => (
+              <ItemCard key={idx} item={item} heightIndex={idx + 1} theme={theme} />
+            ))}
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const ItemCard = ({ item, heightIndex, theme }: any) => {
+  // Vary height for masonry effect
+  const height = heightIndex % 3 === 0 ? 260 : 180;
+  
+  return (
+    <TouchableOpacity style={styles.card} activeOpacity={0.9}>
+      <View style={[styles.imageContainer, { height, backgroundColor: theme.colors.surfaceCard }]}>
+        {item.imageUrl ? (
+          <Image source={{ uri: item.imageUrl }} style={styles.image} resizeMode="cover" />
+        ) : (
+          <View style={styles.placeholder}>
+            <Ionicons name="shirt-outline" size={24} color={theme.colors.textSecondary} />
+          </View>
+        )}
+      </View>
+      <View style={styles.meta}>
+        <Text style={[styles.itemName, { color: theme.colors.text }]} numberOfLines={1}>{item.name}</Text>
+        <Text style={[styles.itemBrand, { color: theme.colors.textSecondary }]}>{item.brand || "Unknown"}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: { flex: 1, paddingTop: 60 },
+  header: { paddingHorizontal: 24, marginBottom: 24 },
+  title: {
+    fontFamily: TYPOGRAPHY.serif,
+    fontSize: 32,
+    letterSpacing: 1,
+  },
+  subtitle: {
+    fontSize: 12,
+    letterSpacing: 2,
+    marginTop: 4,
+  },
+  filterBar: { height: 40, marginBottom: 16 },
+  filterText: { fontSize: 12, letterSpacing: 1, fontWeight: "500" },
+  activeDot: { height: 2, width: "100%", marginTop: 4 },
+  scrollContent: { paddingHorizontal: 24, paddingBottom: 100 },
+  masonryContainer: { flexDirection: 'row', gap: 16 },
+  column: { flex: 1, gap: 24 },
+  card: { marginBottom: 8 },
+  imageContainer: { width: '100%', marginBottom: 8 },
+  image: { width: '100%', height: '100%' },
+  placeholder: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  meta: { paddingLeft: 4 },
+  itemName: { fontSize: 13, fontWeight: "500", marginBottom: 2 },
+  itemBrand: { fontSize: 10, textTransform: 'uppercase' },
+});
+

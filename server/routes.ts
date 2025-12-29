@@ -1,0 +1,1525 @@
+import type { Express } from "express";
+import { createServer, type Server } from "http";
+import { storage } from "./storage";
+import { insertClothingItemSchema, insertSavedOutfitSchema } from "@shared/schema";
+import { setupAuth, isAuthenticated } from "./supabaseAuth";
+import OpenAI from "openai";
+import { GoogleGenAI } from "@google/genai";
+import { z } from "zod";
+import { fromZodError } from "zod-validation-error";
+import { load } from "cheerio";
+import fetch from "node-fetch";
+import { searchFashionProduct } from "./fashionProductSearch";
+import { getUserDailyInspirations, checkAndGenerateIfNeeded, getWeatherTypeFromConditions } from "./inspirationService";
+import { getWeather } from "./weatherService";
+
+// Validate OpenAI environment variables
+if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
+  console.error("Warning: OpenAI integration not configured. Outfit generation will not work.");
+}
+
+// Using Replit's AI Integrations service for text-based OpenAI access (outfit generation)
+// Note: This proxy doesn't support vision API, so we use direct OpenAI for image analysis
+const openai = new OpenAI({
+  baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
+  apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
+});
+
+// Direct OpenAI client for vision API capabilities (image analysis)
+let openaiDirect: OpenAI | null = null;
+if (process.env.OPENAI_API_KEY) {
+  openaiDirect = new OpenAI({
+    apiKey: process.env.OPENAI_API_KEY,
+  });
+} else {
+  console.error("Warning: OPENAI_API_KEY not configured. Image analysis will not work.");
+}
+
+// Background removal uses Python rembg library (free, no API keys needed)
+
+const outfitRequestSchema = z.object({
+  selectedItems: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    category: z.string(),
+    source: z.string(),
+    isSelected: z.boolean(),
+    color: z.string().nullable().optional(),
+    materials: z.array(z.string()).optional().default([]),
+  })).max(20),
+  style: z.string().min(1).max(50), // Required - desktop fires 6 parallel requests, one per style
+  gender: z.enum(["male", "female"]),
+  desiredLayerCount: z.number().min(1).max(3).nullable().optional(),
+});
+
+// Style options (for reference only - frontend fires parallel requests)
+const STYLE_OPTIONS = ["Streetwear", "Sporty", "Minimal", "Casual", "Smart Casual", "Formal"] as const;
+
+// Helper: Compute effective layer count based on selected items
+// Layers only apply to Tops category
+// Auto mode (no desiredLayerCount) = 1 layer, UNLESS user selected Outerwear without a Top → then 2 layers
+function computeLayerPreference(
+  selectedItems: Array<{ category: string }>,
+  desiredLayerCount?: number
+): { effectiveLayers: number; needsUnderlayer: boolean; needsOuterlayer: boolean; hasOuterwear: boolean; hasTops: boolean } {
+  const hasOuterwear = selectedItems.some(item => 
+    item.category === "Outerwear" || item.category.toLowerCase().includes("jacket")
+  );
+  const hasTops = selectedItems.some(item => item.category === "Tops");
+  
+  // If user explicitly set layer count, use it
+  if (desiredLayerCount !== undefined) {
+    return {
+      effectiveLayers: desiredLayerCount,
+      needsUnderlayer: desiredLayerCount >= 2 && hasOuterwear && !hasTops,
+      needsOuterlayer: desiredLayerCount >= 2 && hasTops && !hasOuterwear,
+      hasOuterwear,
+      hasTops,
+    };
+  }
+  
+  // Auto mode: only bump to 2 layers when Outerwear is selected WITHOUT a Top
+  // This way AI knows it needs to suggest a base layer
+  if (hasOuterwear && !hasTops) {
+    // User has jacket but no top → need 2 layers, AI must suggest underlayer
+    return { 
+      effectiveLayers: 2, 
+      needsUnderlayer: true,
+      needsOuterlayer: false,
+      hasOuterwear,
+      hasTops,
+    };
+  }
+  
+  // Default: 1 layer (including when user has both Outerwear + Top)
+  return { effectiveLayers: 1, needsUnderlayer: false, needsOuterlayer: false, hasOuterwear, hasTops };
+}
+
+// Style-specific inspiration briefs - open-ended to allow AI creativity
+const STYLE_GUIDELINES: Record<string, {
+  brief: string;
+  avoid: string;
+}> = {
+  "Streetwear": {
+    brief: `Urban culture meets self-expression. Born from skate parks, hip-hop, and city streets. 
+The outfit makes a statement before you say a word.
+
+Think oversized proportions, bold graphics, statement sneakers. Layer with attitude.
+Mix high and low - luxury pieces with thrift finds. Sneakers anchor every look.`,
+    avoid: "Avoid anything corporate or overly polished."
+  },
+  "Sporty": {
+    brief: `Athletic energy for everyday life. Performance-ready but stylish enough off the field.
+Functional, clean, effortlessly active.
+
+Streamlined silhouettes that move with you. Technical meets casual.
+Blend athletic staples with street-ready pieces. Comfort is king.`,
+    avoid: "Avoid stiff formal pieces that restrict movement."
+  },
+  "Minimal": {
+    brief: `Effortlessly on-trend without announcing it. The person who's always ahead but never loud.
+Quiet luxury with a modern edge - current silhouettes in refined, muted tones.
+
+Know what's trending, wear it subtly. Premium fabrics that move beautifully.
+Soft structure, never stiff. Relaxed but intentional.
+The pieces fashion people notice - that nobody else realizes cost thought.
+Cool through restraint, not through hiding.`,
+    avoid: "Avoid anything loud, branded, or trying too hard."
+  },
+  "Casual": {
+    brief: `Effortless everyday style. Weekend-ready, approachable, comfortable without being sloppy.
+The outfit you reach for when you want to look good without trying.
+
+Relaxed fits that still look put-together. Easy layers, natural texture mixing.
+Dress it up or down with footwear. Versatility is key.`,
+    avoid: "Avoid anything too formal or too athletic."
+  },
+  "Smart Casual": {
+    brief: `The sweet spot between polished and relaxed. Professional enough for dinner,
+comfortable enough for all day. Elevated everyday dressing.
+
+Refined but not rigid. Pair structured pieces with casual elements.
+Quality materials and thoughtful details elevate the basics.`,
+    avoid: "Avoid extremes - nothing too sporty or too formal."
+  },
+  "Formal": {
+    brief: `Occasion dressing done right. Polished, refined, commanding presence.
+For moments that matter. Confidence through impeccable presentation.
+
+Tailored, structured, intentional. Every piece fits perfectly.
+Invest in fit above all. Subtle details and quality craftsmanship matter.`,
+    avoid: "Avoid casual elements that break the elegance."
+  }
+};
+
+const aiSuggestionSchema = z.object({
+  name: z.string(),
+  category: z.string(),
+});
+
+const scrapeImageSchema = z.object({
+  url: z.string().url(),
+});
+
+const updatePreferencesSchema = z.object({
+  modelGender: z.enum(["male", "female"]),
+});
+
+const analyzeClothingSchema = z.object({
+  image: z.string(), // Base64 encoded image
+});
+
+const removeBackgroundSchema = z.object({
+  image: z.string(), // Base64 encoded image
+});
+
+const generateOutfitImageSchema = z.object({
+  pieces: z.array(z.object({
+    name: z.string(),
+    category: z.string(),
+  })).max(10),
+  style: z.string().min(1).max(50),
+  gender: z.enum(["male", "female"]),
+});
+
+// Helper: Check if selected items are compatible with a given style
+// This is purely informational - does NOT affect outfit generation
+async function checkStyleCompatibility(
+  selectedItems: Array<{ name: string; category: string; materials?: string[] }>,
+  style: string
+): Promise<{ compatible: boolean; reason: string }> {
+  try {
+    const itemsList = selectedItems
+      .map(item => {
+        const materials = item.materials && item.materials.length > 0 
+          ? ` (${item.materials.join(', ')})` 
+          : '';
+        return `${item.name}${materials} [${item.category}]`;
+      })
+      .join(", ");
+
+    const prompt = `As a fashion expert, check if the user's selected items work well with ${style} style.
+
+User's selected items: ${itemsList}
+
+Question: Do these items work naturally with ${style} style, or would it be a stretch?
+
+Be practical:
+- A plain t-shirt works with most casual styles but is a stretch for Formal
+- Sneakers work great for Streetwear/Sporty/Casual but less so for Formal
+- A blazer can work across many styles depending on styling
+
+Respond with JSON only:
+{
+  "compatible": true/false,
+  "reason": "Brief 1-sentence explanation (positive if compatible, gentle note if not)"
+}`;
+
+    const completion = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: "You are a fashion expert. Respond only with valid JSON. Be practical and permissive - only mark as incompatible if there's a clear mismatch." },
+        { role: "user", content: prompt }
+      ],
+      temperature: 0.3,
+      max_tokens: 150,
+    });
+
+    const content = completion.choices[0].message.content || "{}";
+    const result = JSON.parse(content.trim());
+    
+    return {
+      compatible: result.compatible ?? true,
+      reason: result.reason || "Style check unavailable",
+    };
+  } catch (error) {
+    console.error("Error checking style compatibility:", error);
+    // Default to compatible if check fails
+    return { compatible: true, reason: "Style works with your selection" };
+  }
+}
+
+// Helper: Search for product with style-aware fallback
+// Now includes material in search for more accurate product matching
+async function searchProductWithRetry(
+  itemName: string,
+  category: string,
+  gender: "male" | "female",
+  color?: string,
+  material?: string,
+  style?: string
+): Promise<any> {
+  const genderTerm = gender === "male" ? "men's" : "women's";
+  
+  // Build the most specific search query first: style + material + color + item name
+  // Example: "minimalist leather white sneakers" for better product matching
+  const buildSearchQuery = (base: string, includeColor = true, includeMaterial = true, includeStyle = true) => {
+    let query = base;
+    if (includeMaterial && material) {
+      query = `${material} ${query}`;
+    }
+    if (includeColor && color) {
+      query = `${color} ${query}`;
+    }
+    if (includeStyle && style) {
+      query = `${style} ${query}`;
+    }
+    return query;
+  };
+  
+  // ATTEMPT 1: Full search with style + material + color + item name
+  const fullSearch = buildSearchQuery(itemName);
+  console.log(`  [1] Searching with style+material+color: "${fullSearch}"`);
+  let product = await searchFashionProduct(fullSearch, category, gender, color);
+  if (product) return product;
+  
+  // ATTEMPT 2: Material + color + item name (without style)
+  const materialColorSearch = buildSearchQuery(itemName, true, true, false);
+  console.log(`  [2] Searching with material+color: "${materialColorSearch}"`);
+  product = await searchFashionProduct(materialColorSearch, category, gender, color);
+  if (product) return product;
+  
+  // ATTEMPT 3: Color + item name only
+  const colorSearch = buildSearchQuery(itemName, true, false, false);
+  console.log(`  [3] Searching with color only: "${colorSearch}"`);
+  product = await searchFashionProduct(colorSearch, category, gender, color);
+  if (product) return product;
+  
+  // ATTEMPT 4: Just item name with color verification
+  console.log(`  [4] Searching with item name: "${itemName}"`);
+  product = await searchFashionProduct(itemName, category, gender, color);
+  if (product) return product;
+
+  // ATTEMPT 5: Style-specific generic search
+  const categoryMap: Record<string, string> = {
+    "Tops": "shirt",
+    "Bottoms": "pants",
+    "Shoes": "shoes",
+    "Outerwear": "jacket",
+    "Accessories": "accessories",
+    "Dresses": "dress"
+  };
+  
+  // No style-specific fallbacks - use neutral category terms only
+  const categoryTerm = categoryMap[category] || category.toLowerCase();
+  
+  // Include material in fallback search if available
+  const genericSearch = material 
+    ? `${genderTerm} ${material} ${color || ''} ${categoryTerm}`.trim()
+    : `${genderTerm} ${color || ''} ${categoryTerm}`.trim();
+  
+  console.log(`  [5] Style-specific generic: "${genericSearch}"`);
+  product = await searchFashionProduct(genericSearch, category, gender, color);
+  if (product) return product;
+  
+  // ATTEMPT 6: Simple color + category (most likely to find products)
+  if (color) {
+    const simpleColorSearch = `${genderTerm} ${color} ${categoryMap[category] || category.toLowerCase()}`;
+    console.log(`  [6] Simple color search: "${simpleColorSearch}"`);
+    product = await searchFashionProduct(simpleColorSearch, category, gender, color);
+    if (product) return product;
+  }
+  
+  // FINAL FALLBACK: Just category
+  const ultraSimpleSearch = `${genderTerm} ${categoryMap[category] || category.toLowerCase()}`;
+  console.log(`  [7] Ultra-simple fallback: "${ultraSimpleSearch}"`);
+  product = await searchFashionProduct(ultraSimpleSearch, category, gender, color);
+  
+  return product;
+}
+
+// Helper function to generate outfit for a single style (used in multi-style mode)
+// This contains the EXACT logic from the desktop version
+async function generateStyleOutfit(
+  selectedItems: Array<{ id: string; name: string; category: string; source: string; isSelected: boolean; color?: string | null; materials?: string[] }>,
+  style: string,
+  gender: "male" | "female",
+  missingCategories: string[],
+  desiredLayerCount?: number
+): Promise<Array<any>> {
+  const itemsWithDetails = selectedItems
+    .map(i => {
+      const color = i.color ? ` in ${i.color}` : '';
+      const materials = i.materials && i.materials.length > 0 ? ` (${i.materials.join(', ')})` : '';
+      return `${i.name.substring(0, 100)}${color}${materials} [${i.category}]`;
+    })
+    .slice(0, 10)
+    .join(", ");
+  
+  const sanitizedStyle = style.substring(0, 50);
+  const genderPrefix = gender === "male" ? "men's" : "women's";
+  
+  // Get style-specific guidelines (fallback to Casual if unknown style)
+  const styleGuide = STYLE_GUIDELINES[sanitizedStyle] || STYLE_GUIDELINES["Casual"];
+  
+  // Build example format for AI
+  const styleExamples = missingCategories.map(cat => {
+    return `{ "name": "${genderPrefix} [item name]", "color": "[color]", "material": "[material]", "style": "[1-3 word fit/silhouette]", "category": "${cat}" }`;
+  }).join(",\n        ");
+
+  const prompt = `You are a creative ${sanitizedStyle.toUpperCase()} fashion stylist who knows current trends.
+
+## ${sanitizedStyle.toUpperCase()} STYLE:
+${styleGuide.brief}
+
+${styleGuide.avoid}
+
+---
+
+The user has selected: ${itemsWithDetails}
+${desiredLayerCount ? `\nUser wants ${desiredLayerCount} top layer${desiredLayerCount > 1 ? 's' : ''} in their outfit.` : ''}
+
+Generate 3 stylish ${sanitizedStyle.toUpperCase()} outfit options with these categories: ${missingCategories.join(", ")}
+
+Use your fashion knowledge to suggest on-trend pieces with appropriate colors, materials, and fits for the ${sanitizedStyle} aesthetic.
+
+For each piece, include a "style" field with a concise 1-3 word description of the silhouette/fit (e.g., "relaxed straight-leg", "oversized boxy", "slim tapered").
+
+{
+  "outfits": [
+    {
+      "name": "Creative ${sanitizedStyle} outfit name",
+      "pieces": [
+        ${styleExamples}
+      ]
+    }
+  ]
+}
+
+REQUIREMENTS:
+- Every "name" MUST start with "${genderPrefix}"
+- Include specific "color", "material", and "style" for each piece
+- "style" should be 1-3 words describing fit/silhouette only
+- "category" must match: ${missingCategories.join(", ")}
+- Provide exactly 3 outfit sets, each with ${missingCategories.length} pieces`;
+
+  const completion = await openai.chat.completions.create({
+    model: "gpt-4o-mini",
+    messages: [
+      { role: "system", content: `You are an expert ${sanitizedStyle} fashion stylist specializing in this exact aesthetic. You ONLY suggest pieces that are authentically ${sanitizedStyle} style. You never mix styles or suggest generic items. Always respond with valid JSON with an 'outfits' array containing exactly 3 outfit objects.` },
+      { role: "user", content: prompt }
+    ],
+    temperature: 0.8,
+    max_tokens: 2000,
+  });
+
+  const content = completion.choices[0].message.content;
+  if (!content) {
+    console.warn(`No AI response for ${sanitizedStyle}`);
+    return [];
+  }
+
+  try {
+    let sanitizedContent = content.trim();
+    if (sanitizedContent.startsWith('```')) {
+      const firstNewline = sanitizedContent.indexOf('\n');
+      const lastCodeFence = sanitizedContent.lastIndexOf('```');
+      if (firstNewline !== -1 && lastCodeFence > firstNewline) {
+        sanitizedContent = sanitizedContent.substring(firstNewline + 1, lastCodeFence).trim();
+      }
+    }
+    
+    const response = JSON.parse(sanitizedContent);
+    
+    // Handle new outfit sets format or fall back to old format
+    let outfitSets: Array<{ name: string; pieces: Array<any> }> = [];
+    
+    if (response.outfits && Array.isArray(response.outfits)) {
+      outfitSets = response.outfits.filter((outfit: any) => 
+        outfit && outfit.pieces && Array.isArray(outfit.pieces) && outfit.pieces.length > 0
+      );
+    } else if (typeof response === 'object' && !Array.isArray(response)) {
+      const pieces: Array<any> = [];
+      for (const category of missingCategories) {
+        const alternatives = response[category];
+        if (Array.isArray(alternatives) && alternatives.length > 0) {
+          pieces.push(alternatives[0]);
+        }
+      }
+      if (pieces.length > 0) {
+        outfitSets = [{ name: "Generated Outfit", pieces: pieces }];
+      }
+    }
+    
+    if (outfitSets.length === 0) {
+      console.warn(`No valid outfit sets for ${sanitizedStyle}`);
+      return [];
+    }
+    
+    console.log(`Got ${outfitSets.length} outfit sets from AI for ${sanitizedStyle}`);
+    
+    // Try each outfit set sequentially until one succeeds
+    for (let outfitIndex = 0; outfitIndex < outfitSets.length; outfitIndex++) {
+      const outfitSet = outfitSets[outfitIndex];
+      console.log(`  Trying outfit set ${outfitIndex + 1}/${outfitSets.length}: "${outfitSet.name}"`);
+      
+      // Validate pieces in this outfit set
+      let validPieces = (outfitSet.pieces || []).filter((piece: any) => {
+        if (typeof piece === 'object' && piece !== null) {
+          return piece.name && piece.category && (piece.color || piece.material);
+        }
+        return false;
+      });
+      
+      if (validPieces.length === 0) {
+        console.warn(`  Outfit set ${outfitIndex + 1} has no valid pieces, skipping`);
+        continue;
+      }
+      
+      // Search for ALL pieces in this outfit set
+      const outfitResults: Array<any> = [];
+      let allPiecesFound = true;
+      
+      for (let i = 0; i < validPieces.length; i++) {
+        const piece = validPieces[i];
+        const itemName = piece.name;
+        const color = piece.color;
+        const material = piece.material;
+        const category = piece.category;
+        const pieceStyle = piece.style; // New: piece-specific style (e.g., "minimalist low-top")
+        
+        console.log(`    [${i + 1}/${validPieces.length}] Searching: "${itemName}" (${color || 'no color'}, ${material || 'no material'}, ${pieceStyle || 'no style'}) [${sanitizedStyle}]`);
+        const product = await searchProductWithRetry(itemName, category, gender, color, material, pieceStyle);
+        
+        if (product) {
+          console.log(`      ✓ Found: ${product.name}`);
+          outfitResults.push({
+            name: product.name,
+            category: category,
+            isUserSelected: false,
+            brand: product.brand,
+            price: product.price,
+            imageUrl: product.imageUrl,
+            buyUrl: product.buyUrl,
+            color: color,
+            material: material,
+            style: pieceStyle,
+          });
+        } else {
+          console.log(`      ✗ NOT FOUND - trying next outfit set`);
+          allPiecesFound = false;
+          break;
+        }
+      }
+      
+      // If all pieces found, use this outfit set
+      if (allPiecesFound && outfitResults.length === validPieces.length) {
+        console.log(`  ✓ Outfit set ${outfitIndex + 1} complete!`);
+        return outfitResults;
+      }
+    }
+    
+    // If all outfit sets failed, add placeholders
+    console.warn(`  ⚠️ All outfit sets failed for ${sanitizedStyle}, using placeholders`);
+    
+    const categoryMap: Record<string, string> = {
+      "Tops": "shirt",
+      "Bottoms": "pants",
+      "Shoes": "shoes",
+      "Outerwear": "jacket",
+      "Accessories": "accessory",
+      "Dresses": "dress"
+    };
+    
+    return missingCategories.map(category => ({
+      name: `Suggested ${style} ${categoryMap[category] || category.toLowerCase()}`,
+      category: category,
+      isUserSelected: false,
+      brand: "Browse options",
+      price: "Select to shop",
+      imageUrl: "",
+      buyUrl: "",
+      color: undefined,
+      material: undefined,
+    }));
+    
+  } catch (parseError) {
+    console.error(`Failed to parse AI response for ${sanitizedStyle}:`, parseError);
+    return [];
+  }
+}
+
+export async function registerRoutes(app: Express): Promise<Server> {
+  // Setup Supabase Auth
+  await setupAuth(app);
+
+  // Get current authenticated user
+  app.get("/api/auth/user", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const user = await storage.getUser(userId);
+      if (!user) {
+        return res.status(404).json({ error: "User not found" });
+      }
+      res.json(user);
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ error: "Failed to fetch user" });
+    }
+  });
+
+  // Get all clothing items (includes images for display)
+  app.get("/api/wardrobe", isAuthenticated, async (req: any, res) => {
+    const startTime = Date.now();
+    console.log(`[WARDROBE] Request started after auth`);
+    try {
+      const userId = req.user.id;
+      // Return full items including imageUrl so images display in UI
+      const items = await storage.getAllClothingItems(userId);
+      console.log(`[WARDROBE] DB query done in ${Date.now() - startTime}ms, sending ${items.length} items...`);
+      res.json(items);
+      console.log(`[WARDROBE] Response sent in ${Date.now() - startTime}ms total`);
+    } catch (error) {
+      console.error("Error fetching wardrobe items:", error);
+      res.status(500).json({ error: "Failed to fetch wardrobe items" });
+    }
+  });
+  
+  // Get full wardrobe items including images (for outfit generation)
+  app.get("/api/wardrobe/full", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const items = await storage.getAllClothingItems(userId);
+      res.json(items);
+    } catch (error) {
+      console.error("Error fetching full wardrobe items:", error);
+      res.status(500).json({ error: "Failed to fetch wardrobe items" });
+    }
+  });
+  
+  // Get image for a single clothing item (for lazy loading)
+  app.get("/api/wardrobe/:id/image", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const imageUrl = await storage.getClothingItemImage(req.params.id, userId);
+      if (!imageUrl) {
+        return res.status(404).json({ error: "Image not found" });
+      }
+      res.json({ imageUrl });
+    } catch (error) {
+      console.error("Error fetching item image:", error);
+      res.status(500).json({ error: "Failed to fetch item image" });
+    }
+  });
+
+  // Add clothing item
+  app.post("/api/wardrobe", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const validated = insertClothingItemSchema.parse(req.body);
+      const item = await storage.createClothingItem(validated, userId);
+      res.json(item);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error adding item:", error);
+      res.status(500).json({ error: "Failed to add item to wardrobe" });
+    }
+  });
+
+  // Toggle item selection
+  app.patch("/api/wardrobe/:id/toggle", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const item = await storage.toggleClothingItemSelection(req.params.id, userId);
+      if (!item) {
+        return res.status(404).json({ error: "Item not found" });
+      }
+      res.json(item);
+    } catch (error) {
+      console.error("Error toggling item:", error);
+      res.status(500).json({ error: "Failed to toggle item" });
+    }
+  });
+
+  // Set selection state for multiple items (used by Surprise Me feature)
+  app.patch("/api/wardrobe/selection", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const selectionSchema = z.object({
+        selectedIds: z.array(z.string()),
+      });
+      const validated = selectionSchema.parse(req.body);
+      await storage.setClothingItemsSelection(userId, validated.selectedIds);
+      res.json({ success: true });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error setting selection:", error);
+      res.status(500).json({ error: "Failed to set selection" });
+    }
+  });
+
+  // Update item tags
+  app.patch("/api/wardrobe/:id/tags", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const tagsSchema = z.object({
+        tags: z.array(z.string()),
+      });
+      const validated = tagsSchema.parse(req.body);
+      const item = await storage.updateClothingItemTags(req.params.id, userId, validated.tags);
+      if (!item) {
+        return res.status(404).json({ error: "Item not found" });
+      }
+      res.json(item);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error updating tags:", error);
+      res.status(500).json({ error: "Failed to update tags" });
+    }
+  });
+
+  // Clear all items
+  app.delete("/api/wardrobe", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      await storage.clearAllClothingItems(userId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error clearing wardrobe:", error);
+      res.status(500).json({ error: "Failed to clear wardrobe" });
+    }
+  });
+
+  // Generate outfit suggestions for one or all styles
+  app.post("/api/outfits/generate", isAuthenticated, async (req: any, res) => {
+    try {
+      // Log incoming request for debugging
+      console.log("Outfit generation request:");
+      console.log("- Body keys:", Object.keys(req.body || {}));
+      console.log("- selectedItems present:", !!req.body?.selectedItems);
+      console.log("- selectedItems type:", typeof req.body?.selectedItems);
+      console.log("- selectedItems length:", Array.isArray(req.body?.selectedItems) ? req.body.selectedItems.length : 'N/A');
+      console.log("- style:", req.body?.style || "(multi-style mode - generating all 6 styles)");
+      
+      // Validate request body
+      const validatedRequest = outfitRequestSchema.parse(req.body);
+      const { selectedItems, style, gender, desiredLayerCount } = validatedRequest;
+
+      // Check if OpenAI is configured
+      if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
+        return res.status(503).json({ error: "AI service not configured" });
+      }
+
+      // Single style mode - frontend fires 6 parallel requests (one per style) like desktop
+      // Check compatibility (informational only - does NOT affect generation)
+      console.log(`Checking style compatibility for ${style}...`);
+      const compatibility = await checkStyleCompatibility(selectedItems, style);
+      console.log(`Style compatibility: ${compatibility.compatible ? 'YES' : 'NO'} - ${compatibility.reason}`);
+
+      // Build user pieces with images - fetch from database for each selected item
+      const userId = req.user.id;
+      const userPiecesWithImages = await Promise.all(
+        selectedItems.map(async (item) => {
+          // Try to get the item's image from the database
+          let imageUrl: string | null = null;
+          
+          // If the item has an id, fetch the image from DB
+          if (item.id) {
+            imageUrl = await storage.getClothingItemImage(item.id, userId);
+          }
+          
+          return {
+            name: item.name,
+            category: item.category,
+            isUserSelected: true,
+            imageUrl: imageUrl,
+            id: item.id,
+          };
+        })
+      );
+      
+      const userPieces = userPiecesWithImages.map(item => ({
+        name: item.name,
+        category: item.category,
+        isUserSelected: true,
+        imageUrl: item.imageUrl,
+        id: item.id,
+      }));
+
+      // Compute effective layer count (auto-detects 2 layers when jacket selected)
+      const layerPreference = computeLayerPreference(selectedItems, desiredLayerCount);
+      console.log(`Layer preference: ${layerPreference.effectiveLayers} layers, needsUnderlayer: ${layerPreference.needsUnderlayer}, needsOuterlayer: ${layerPreference.needsOuterlayer}`);
+
+      const userCategories = new Set(selectedItems.map(item => item.category));
+      const neededCategories = ["Tops", "Bottoms", "Shoes"];
+      let missingCategories = neededCategories.filter(cat => !userCategories.has(cat));
+      
+      // If user has outerwear but needs an underlayer (2+ layers), ensure Tops is in missing categories
+      if (layerPreference.needsUnderlayer && !missingCategories.includes("Tops")) {
+        missingCategories = ["Tops", ...missingCategories];
+        console.log(`Added Tops to missing categories for underlayer (jacket selected, need base top)`);
+      }
+      
+      // If user has top but needs an outerlayer (2+ layers), add Outerwear to missing categories
+      if (layerPreference.needsOuterlayer && !missingCategories.includes("Outerwear")) {
+        missingCategories = ["Outerwear", ...missingCategories];
+        console.log(`Added Outerwear to missing categories for outerlayer (top selected, user wants 2+ layers)`);
+      }
+
+      let aiSuggestions: Array<any> = [];
+      if (missingCategories.length > 0) {
+        // Extract user's color palette for color coordination
+        const userColors = selectedItems
+          .filter(i => i.color)
+          .map(i => i.color!.toLowerCase());
+        const userColorPalette = [...new Set(userColors)];
+        
+        // Build detailed item descriptions with prominent color/material info
+        const itemsWithDetails = selectedItems
+          .map(i => {
+            const colorInfo = i.color ? `COLOR: ${i.color.toUpperCase()}` : 'COLOR: unspecified';
+            const materials = i.materials && i.materials.length > 0 ? `MATERIALS: ${i.materials.join(', ')}` : '';
+            return `- ${i.name.substring(0, 100)} [${i.category}] (${colorInfo}${materials ? ', ' + materials : ''})`;
+          })
+          .slice(0, 10)
+          .join("\n");
+        
+        const sanitizedStyle = style.substring(0, 50);
+        const genderPrefix = gender === "male" ? "men's" : "women's";
+        
+        // Get style-specific guidelines (fallback to Casual if unknown style)
+        const styleGuide = STYLE_GUIDELINES[sanitizedStyle] || STYLE_GUIDELINES["Casual"];
+        
+        // Build example format for AI
+        const styleExamples = missingCategories.map(cat => {
+          return `{ "name": "${genderPrefix} [item name]", "color": "[color]", "material": "[material]", "style": "[1-3 word fit/silhouette]", "category": "${cat}" }`;
+        }).join(",\n        ");
+
+        // Build layer-specific instructions
+        let layerInstructions = "";
+        if (layerPreference.needsUnderlayer) {
+          layerInstructions = `
+The user has selected outerwear/jacket. Include a complementary base layer that works under the jacket.`;
+        } else if (layerPreference.needsOuterlayer) {
+          layerInstructions = `
+The user has a top and wants ${layerPreference.effectiveLayers} layers. Include a stylish jacket or outerwear that complements their top.`;
+        } else if (layerPreference.hasOuterwear && layerPreference.effectiveLayers >= 2) {
+          layerInstructions = `
+This is a ${layerPreference.effectiveLayers}-layer outfit with outerwear. Ensure pieces complement the layered look.`;
+        } else if (layerPreference.effectiveLayers >= 2) {
+          layerInstructions = `
+The user wants ${layerPreference.effectiveLayers} top layers.`;
+        }
+
+        // Build color coordination section
+        let colorCoordination = "";
+        if (userColorPalette.length > 0) {
+          colorCoordination = `
+The user's items feature: ${userColorPalette.join(", ")}. Suggest pieces that complement these colors.`;
+        }
+
+        const prompt = `You are a creative ${sanitizedStyle.toUpperCase()} fashion stylist who knows current trends.
+
+## ${sanitizedStyle.toUpperCase()} STYLE:
+${styleGuide.brief}
+
+${styleGuide.avoid}
+${colorCoordination}
+${layerInstructions}
+
+---
+
+## USER'S SELECTED ITEMS:
+${itemsWithDetails}
+
+Generate 3 stylish ${sanitizedStyle.toUpperCase()} outfit options with these categories: ${missingCategories.join(", ")}
+
+Use your fashion knowledge to suggest on-trend pieces with appropriate colors, materials, and fits for the ${sanitizedStyle} aesthetic.
+
+For each piece, include a "style" field with a concise 1-3 word description of the silhouette/fit (e.g., "relaxed straight-leg", "oversized boxy", "slim tapered").
+
+{
+  "outfits": [
+    {
+      "name": "Creative ${sanitizedStyle} outfit name",
+      "pieces": [
+        ${styleExamples}
+      ]
+    }
+  ]
+}
+
+REQUIREMENTS:
+- Every "name" MUST start with "${genderPrefix}"
+- Include specific "color", "material", and "style" for each piece
+- "style" should be 1-3 words describing fit/silhouette only
+- "category" must match: ${missingCategories.join(", ")}
+- Provide exactly 3 outfit sets, each with ${missingCategories.length} pieces`;
+
+        const completion = await openai.chat.completions.create({
+          model: "gpt-4o-mini",
+          messages: [
+            { role: "system", content: `You are a creative ${sanitizedStyle} fashion stylist who stays current with trends. Suggest stylish, on-trend pieces that work within the ${sanitizedStyle} aesthetic. Be creative with colors and materials while maintaining style cohesion. Always respond with valid JSON containing an 'outfits' array with exactly 3 outfit objects.` },
+            { role: "user", content: prompt }
+          ],
+          temperature: 0.85,
+          max_tokens: 2000,
+        });
+
+        const content = completion.choices[0].message.content;
+        if (content) {
+          try {
+            let sanitizedContent = content.trim();
+            if (sanitizedContent.startsWith('```')) {
+              const firstNewline = sanitizedContent.indexOf('\n');
+              const lastCodeFence = sanitizedContent.lastIndexOf('```');
+              if (firstNewline !== -1 && lastCodeFence > firstNewline) {
+                sanitizedContent = sanitizedContent.substring(firstNewline + 1, lastCodeFence).trim();
+              }
+            }
+            
+            const response = JSON.parse(sanitizedContent);
+            
+            // Handle new outfit sets format or fall back to old format
+            let outfitSets: Array<{ name: string; pieces: Array<any> }> = [];
+            
+            if (response.outfits && Array.isArray(response.outfits)) {
+              // New format: 3 complete outfit sets
+              outfitSets = response.outfits.filter((outfit: any) => 
+                outfit && outfit.pieces && Array.isArray(outfit.pieces) && outfit.pieces.length > 0
+              );
+            } else if (typeof response === 'object' && !Array.isArray(response)) {
+              // Old format: alternatives by category - convert to single outfit set
+              const pieces: Array<any> = [];
+              for (const category of missingCategories) {
+                const alternatives = response[category];
+                if (Array.isArray(alternatives) && alternatives.length > 0) {
+                  pieces.push(alternatives[0]);
+                }
+              }
+              if (pieces.length > 0) {
+                outfitSets = [{ name: "Generated Outfit", pieces: pieces }];
+              }
+            }
+            
+            if (outfitSets.length === 0) {
+              console.warn("No valid outfit sets found in AI response");
+              outfitSets = [{ name: "Default Outfit", pieces: [] }];
+            }
+            
+            console.log(`Got ${outfitSets.length} outfit sets from AI`);
+            
+            // Try each outfit set sequentially until one succeeds
+            for (let outfitIndex = 0; outfitIndex < outfitSets.length; outfitIndex++) {
+              const outfitSet = outfitSets[outfitIndex];
+              console.log(`\n=== Trying outfit set ${outfitIndex + 1}/${outfitSets.length}: "${outfitSet.name}" ===`);
+              
+              // Validate pieces in this outfit set
+              let validPieces = (outfitSet.pieces || []).filter((piece: any) => {
+                if (typeof piece === 'object' && piece !== null) {
+                  return piece.name && piece.category && (piece.color || piece.material);
+                }
+                return false;
+              });
+              
+              if (validPieces.length === 0) {
+                console.warn(`Outfit set ${outfitIndex + 1} has no valid pieces, skipping`);
+                continue;
+              }
+              
+              console.log(`Outfit has ${validPieces.length} pieces to search for`);
+              
+              // Search for ALL pieces in this outfit set
+              const outfitResults: Array<any> = [];
+              let allPiecesFound = true;
+              
+              for (let i = 0; i < validPieces.length; i++) {
+                const piece = validPieces[i];
+                const itemName = piece.name;
+                const color = piece.color;
+                const material = piece.material;
+                const category = piece.category;
+                const pieceStyle = piece.style; // New: piece-specific style (e.g., "minimalist low-top")
+                
+                console.log(`  [${i + 1}/${validPieces.length}] Searching: "${itemName}" (${color || 'no color'}, ${material || 'no material'}, ${pieceStyle || 'no style'}) [${sanitizedStyle}]`);
+                const product = await searchProductWithRetry(itemName, category, gender, color, material, pieceStyle);
+                
+                if (product) {
+                  console.log(`    ✓ Found: ${product.name}`);
+                  outfitResults.push({
+                    name: product.name,
+                    category: category,
+                    isUserSelected: false,
+                    brand: product.brand,
+                    price: product.price,
+                    imageUrl: product.imageUrl,
+                    buyUrl: product.buyUrl,
+                    color: color,
+                    material: material,
+                    style: pieceStyle,
+                  });
+                } else {
+                  console.log(`    ✗ NOT FOUND - trying next outfit set`);
+                  allPiecesFound = false;
+                  break;
+                }
+              }
+              
+              // If all pieces found, use this outfit set
+              if (allPiecesFound && outfitResults.length === validPieces.length) {
+                console.log(`✓ Outfit set ${outfitIndex + 1} complete! Using it.`);
+                aiSuggestions = outfitResults;
+                break;
+              }
+            }
+            
+            // If all outfit sets failed, add placeholders
+            if (aiSuggestions.length === 0) {
+              console.warn(`\n⚠️  All ${outfitSets.length} outfit sets failed to find products`);
+              console.warn("Adding placeholder items to ensure complete outfit");
+              
+              const categoryMap: Record<string, string> = {
+                "Tops": "shirt",
+                "Bottoms": "pants",
+                "Shoes": "shoes",
+                "Outerwear": "jacket",
+                "Accessories": "accessory",
+                "Dresses": "dress"
+              };
+              
+              aiSuggestions = missingCategories.map(category => ({
+                name: `Suggested ${style} ${categoryMap[category] || category.toLowerCase()}`,
+                category: category,
+                isUserSelected: false,
+                brand: "Browse options",
+                price: "Select to shop",
+                imageUrl: "",
+                buyUrl: "",
+                color: undefined,
+                material: undefined,
+              }));
+            }
+          } catch (parseError) {
+            console.error("Failed to parse AI response:", parseError);
+            // Add placeholders for all missing categories if AI fails
+            const categoryMap: Record<string, string> = {
+              "Tops": "shirt",
+              "Bottoms": "pants",
+              "Shoes": "shoes",
+              "Outerwear": "jacket",
+              "Accessories": "accessory",
+              "Dresses": "dress"
+            };
+            aiSuggestions = missingCategories.map(category => ({
+              name: `Suggested ${style} ${categoryMap[category] || category.toLowerCase()}`,
+              category: category,
+              isUserSelected: false,
+              brand: "Browse options",
+              price: "Select to shop",
+              imageUrl: "",
+              buyUrl: "",
+              color: undefined,
+              material: undefined,
+            }));
+          }
+        }
+      }
+
+      const outfit = {
+        pieces: [...userPieces, ...aiSuggestions],
+        compatible: compatibility.compatible,
+        compatibilityReason: compatibility.reason,
+        selectedItemsWithImages: userPiecesWithImages,
+      };
+
+      console.log(`\n=== FINAL OUTFIT ===`);
+      console.log(`User pieces: ${userPieces.length}`);
+      console.log(`AI suggestions: ${aiSuggestions.length}`);
+      console.log(`Total pieces: ${outfit.pieces.length}`);
+      console.log(`Piece details:`, outfit.pieces.map(p => `${p.name} (${p.category})`));
+      console.log(`===================\n`);
+
+      res.json(outfit);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        console.error("OUTFIT GENERATION VALIDATION ERROR:");
+        console.error("- Full error:", JSON.stringify(error.errors, null, 2));
+        console.error("- Message:", validationError.message);
+        console.error("- Request body:", JSON.stringify(req.body, null, 2));
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error generating outfit:", error);
+      res.status(500).json({ error: "Failed to generate outfit" });
+    }
+  });
+
+  // Remove background from image using Python rembg library
+  app.post("/api/remove-background", isAuthenticated, async (req: any, res) => {
+    try {
+      console.log("Received background removal request");
+      const { image } = removeBackgroundSchema.parse(req.body);
+      
+      console.log("Starting background removal with rembg...");
+      
+      // Extract base64 data (remove data:image/...;base64, prefix)
+      const base64Data = image.replace(/^data:image\/\w+;base64,/, '');
+      
+      // Spawn Python process to remove background
+      const { spawn } = await import('child_process');
+      const python = spawn('python3', ['server/remove_bg.py'], {
+        timeout: 45000, // 45 second timeout
+      });
+      
+      let outputData = '';
+      let errorData = '';
+      let timeoutHandle: NodeJS.Timeout;
+      
+      // Set up promise to wait for process completion
+      const processPromise = new Promise<string>((resolve, reject) => {
+        // Timeout handler - kill process if it takes too long
+        timeoutHandle = setTimeout(() => {
+          python.kill('SIGTERM');
+          reject(new Error('Background removal timed out after 45 seconds'));
+        }, 45000);
+        
+        python.stdout.on('data', (data) => {
+          outputData += data.toString();
+        });
+        
+        python.stderr.on('data', (data) => {
+          errorData += data.toString();
+          console.error('Python stderr:', data.toString());
+        });
+        
+        python.on('close', (code) => {
+          clearTimeout(timeoutHandle);
+          if (code !== 0) {
+            console.error("Python process exited with code:", code);
+            console.error("Python stderr:", errorData);
+            reject(new Error(`Background removal failed (exit code ${code}): ${errorData || 'No error message'}`));
+          } else {
+            if (!outputData.trim()) {
+              reject(new Error('No output from background removal process'));
+            } else {
+              resolve(outputData.trim());
+            }
+          }
+        });
+        
+        python.on('error', (error) => {
+          clearTimeout(timeoutHandle);
+          console.error("Python process error:", error);
+          reject(error);
+        });
+      });
+      
+      // Send base64 data to Python script via stdin
+      python.stdin.write(base64Data);
+      python.stdin.end();
+      
+      // Wait for result
+      const resultBase64 = await processPromise;
+      
+      // Return image with transparent background as PNG
+      const processedImage = `data:image/png;base64,${resultBase64}`;
+      console.log("Successfully removed background");
+      res.json({ image: processedImage });
+      
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error removing background:", error);
+      res.status(500).json({ error: "Failed to remove background" });
+    }
+  });
+
+  // Analyze clothing image with AI
+  app.post("/api/analyze-clothing", isAuthenticated, async (req: any, res) => {
+    try {
+      console.log("Received image analysis request");
+      console.log("Request body keys:", Object.keys(req.body || {}));
+      console.log("Image data length:", req.body?.image?.length || 0);
+      
+      const { image } = analyzeClothingSchema.parse(req.body);
+      
+      if (!openaiDirect) {
+        console.error("Direct OpenAI API not configured");
+        return res.status(503).json({ error: "Image analysis service not configured. Please add OPENAI_API_KEY." });
+      }
+
+      console.log("Starting AI clothing analysis with direct OpenAI API...");
+      const systemPrompt = `You are a fashion expert assistant that analyzes clothing images. 
+      
+Analyze the clothing item in the image and extract:
+1. Item name (be specific, e.g., "Black leather jacket", "Blue denim jeans", "White canvas sneakers")
+2. Category (must be one of: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses)
+3. Color (the primary/dominant color, e.g., "Black", "Navy", "White", "Beige", "Red", "Blue", "Green", "Brown", "Grey", "Pink", "Purple", "Orange", "Yellow", "Cream", "Burgundy", "Olive", "Tan", "Coral", "Teal", "Gold", "Silver", "Multicolor")
+4. Materials (list all visible materials, e.g., ["Cotton", "Denim", "Leather", "Wool"])
+
+Respond ONLY with valid JSON in this exact format:
+{
+  "name": "descriptive item name",
+  "category": "category from the list",
+  "color": "primary color",
+  "materials": ["material1", "material2"]
+}`;
+
+      const completion = await openaiDirect.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content: systemPrompt
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "image_url",
+                image_url: { url: image }
+              },
+              {
+                type: "text",
+                text: "Analyze this clothing item and provide the name, category, and materials."
+              }
+            ]
+          }
+        ],
+        max_tokens: 500,
+        temperature: 0.3,
+      });
+
+      const responseText = completion.choices[0]?.message?.content || "{}";
+      console.log("AI clothing analysis response:", responseText);
+      
+      let analysisResult;
+      try {
+        const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          analysisResult = JSON.parse(jsonMatch[0]);
+        } else {
+          console.error("No JSON found in AI response");
+          throw new Error("No JSON found in response");
+        }
+      } catch (parseError) {
+        console.error("Failed to parse AI response:", parseError);
+        console.error("Raw response was:", responseText);
+        return res.status(500).json({ 
+          error: "Failed to parse AI analysis"
+        });
+      }
+
+      console.log("Successfully analyzed clothing:", analysisResult);
+      res.json({
+        name: analysisResult.name || "Unknown Item",
+        category: analysisResult.category || "Tops",
+        color: analysisResult.color || null,
+        materials: Array.isArray(analysisResult.materials) ? analysisResult.materials : [],
+      });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        console.error("Validation error:", validationError.message);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error analyzing clothing:", error);
+      console.error("Error stack:", error instanceof Error ? error.stack : "No stack trace");
+      res.status(500).json({ error: "Failed to analyze clothing image" });
+    }
+  });
+
+  // Scrape image from URL
+  app.post("/api/scrape-image", isAuthenticated, async (req: any, res) => {
+    try {
+      const { url } = scrapeImageSchema.parse(req.body);
+      
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        },
+        signal: controller.signal,
+      });
+      
+      clearTimeout(timeout);
+      
+      if (!response.ok) {
+        return res.status(400).json({ error: "Failed to fetch URL" });
+      }
+      
+      const html = await response.text();
+      const $ = load(html);
+      
+      let imageUrl: string | null = $('meta[property="og:image"]').attr('content') ||
+                     $('meta[name="twitter:image"]').attr('content') ||
+                     $('img[itemprop="image"]').attr('src') ||
+                     $('img.product-image').attr('src') ||
+                     $('img').first().attr('src') ||
+                     null;
+      
+      if (imageUrl) {
+        if (imageUrl.toLowerCase().trim().startsWith('data:') || imageUrl.toLowerCase().trim().startsWith('blob:')) {
+          imageUrl = null;
+        } else if (!imageUrl.startsWith('http')) {
+          try {
+            imageUrl = new URL(imageUrl, url).href;
+          } catch (error) {
+            console.error("Error resolving image URL:", error);
+            imageUrl = null;
+          }
+        }
+      }
+      
+      res.json({ imageUrl });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error scraping image:", error);
+      res.status(500).json({ error: "Failed to scrape image from URL" });
+    }
+  });
+
+  // Get user preferences
+  app.get("/api/preferences", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const prefs = await storage.getUserPreferences(userId);
+      res.json(prefs);
+    } catch (error) {
+      console.error("Error fetching preferences:", error);
+      res.status(500).json({ error: "Failed to fetch preferences" });
+    }
+  });
+
+  // Update user preferences
+  app.patch("/api/preferences", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const validated = updatePreferencesSchema.parse(req.body);
+      const prefs = await storage.updateUserPreferences(userId, validated);
+      res.json(prefs);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error updating preferences:", error);
+      res.status(500).json({ error: "Failed to update preferences" });
+    }
+  });
+
+  // Get all saved outfits (with optional date range)
+  app.get("/api/outfits", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const startDate = req.query.startDate ? new Date(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? new Date(req.query.endDate) : undefined;
+      
+      const outfits = await storage.getSavedOutfits(userId, startDate, endDate);
+      res.json(outfits);
+    } catch (error) {
+      console.error("Error fetching saved outfits:", error);
+      res.status(500).json({ error: "Failed to fetch saved outfits" });
+    }
+  });
+
+  // Get outfit for a specific date
+  app.get("/api/outfits/date/:date", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const date = new Date(req.params.date);
+      
+      const outfit = await storage.getSavedOutfitByDate(userId, date);
+      if (!outfit) {
+        return res.status(404).json({ error: "No outfit found for this date" });
+      }
+      
+      res.json(outfit);
+    } catch (error) {
+      console.error("Error fetching outfit by date:", error);
+      res.status(500).json({ error: "Failed to fetch outfit for date" });
+    }
+  });
+
+  // Create a new saved outfit
+  app.post("/api/outfits", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const validated = insertSavedOutfitSchema.parse(req.body);
+      
+      const outfit = await storage.createSavedOutfit(validated, userId);
+      res.status(201).json(outfit);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      if (error instanceof Error && error.message.startsWith('DUPLICATE_OUTFIT:')) {
+        return res.status(409).json({ error: error.message.replace('DUPLICATE_OUTFIT: ', '') });
+      }
+      console.error("Error creating saved outfit:", error);
+      res.status(500).json({ error: "Failed to create saved outfit" });
+    }
+  });
+
+  // Update a saved outfit
+  app.patch("/api/outfits/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const validated = insertSavedOutfitSchema.partial().parse(req.body);
+      
+      const outfit = await storage.updateSavedOutfit(req.params.id, userId, validated);
+      if (!outfit) {
+        return res.status(404).json({ error: "Outfit not found" });
+      }
+      
+      res.json(outfit);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error updating saved outfit:", error);
+      res.status(500).json({ error: "Failed to update saved outfit" });
+    }
+  });
+
+  // Delete a saved outfit
+  app.delete("/api/outfits/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      await storage.deleteSavedOutfit(req.params.id, userId);
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting saved outfit:", error);
+      res.status(500).json({ error: "Failed to delete saved outfit" });
+    }
+  });
+
+  // ==========================================
+  // Daily Inspiration Endpoints
+  // ==========================================
+
+  // Get weather data for user's location
+  app.get("/api/inspirations/weather", async (req, res) => {
+    try {
+      const lat = parseFloat(req.query.lat as string);
+      const lon = parseFloat(req.query.lon as string);
+      
+      if (isNaN(lat) || isNaN(lon)) {
+        return res.status(400).json({ error: "Invalid coordinates. Provide lat and lon query params." });
+      }
+
+      const weather = await getWeather(lat, lon);
+      
+      if (!weather) {
+        return res.status(503).json({ error: "Weather service unavailable" });
+      }
+
+      // Format for frontend display
+      const tempF = Math.round((weather.temperature * 9/5) + 32);
+      const icon = weather.isRaining ? "rainy-outline" : 
+                   weather.isHot ? "sunny-outline" : 
+                   weather.isCold ? "snow-outline" : "partly-sunny-outline";
+
+      // Generate fashion summary
+      let summary = "";
+      if (weather.isHot) {
+        summary = "Perfect weather for light, breathable layers.";
+      } else if (weather.isCold) {
+        summary = "Bundle up with warm layers and cozy pieces.";
+      } else if (weather.isRaining) {
+        summary = "Grab your waterproof jacket and water-resistant shoes.";
+      } else {
+        summary = "Great weather for versatile layering options.";
+      }
+
+      res.json({
+        temp: `${tempF}°`,
+        tempC: `${Math.round(weather.temperature)}°C`,
+        condition: weather.weatherDescription,
+        location: "Your Location",
+        summary,
+        icon,
+        weatherType: getWeatherTypeFromConditions(weather.temperature, weather.isRaining),
+      });
+    } catch (error) {
+      console.error("Error fetching weather:", error);
+      res.status(500).json({ error: "Failed to fetch weather data" });
+    }
+  });
+
+  // Get daily inspirations for user
+  app.get("/api/inspirations/daily", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      
+      // Get weather type from query param (frontend passes this based on user's current weather)
+      const weatherType = (req.query.weatherType as string) || "mild";
+      
+      // Get user's stored gender preference from profile with error handling
+      let gender = "female";
+      try {
+        const userPrefs = await storage.getUserPreferences(userId);
+        gender = userPrefs?.modelGender || "female";
+      } catch (prefError) {
+        console.warn(`Failed to load user preferences for ${userId}, using default:`, prefError);
+      }
+
+      const inspirations = await getUserDailyInspirations(userId, gender, weatherType);
+
+      // Format response for frontend
+      const formatted: Record<string, any[]> = {};
+      for (const [occasion, items] of Object.entries(inspirations)) {
+        formatted[occasion] = items.map((item: any) => ({
+          id: item.id,
+          name: item.name,
+          style: item.occasion,
+          description: item.description,
+          heroImage: item.heroImage,
+          compatibilityReason: item.compatibilityReason,
+          pieces: item.pieces,
+        }));
+      }
+
+      res.json(formatted);
+    } catch (error) {
+      console.error("Error fetching daily inspirations:", error);
+      res.status(500).json({ error: "Failed to fetch daily inspirations" });
+    }
+  });
+
+  // Admin endpoint to trigger inspiration generation (can be called by cron)
+  app.post("/api/inspirations/generate", async (req, res) => {
+    try {
+      const { gender = "female", weatherType = "mild" } = req.body;
+      
+      console.log(`\n=== Manual Inspiration Generation Triggered ===`);
+      console.log(`Gender: ${gender}, Weather: ${weatherType}`);
+      
+      const result = await checkAndGenerateIfNeeded(gender, weatherType);
+      
+      res.json({
+        success: true,
+        generated: result.generated,
+        count: result.count,
+        message: result.generated 
+          ? `Generated ${result.count} new inspirations` 
+          : `Using existing ${result.count} inspirations`,
+      });
+    } catch (error) {
+      console.error("Error generating inspirations:", error);
+      res.status(500).json({ error: "Failed to generate inspirations" });
+    }
+  });
+
+  const httpServer = createServer(app);
+
+  return httpServer;
+}

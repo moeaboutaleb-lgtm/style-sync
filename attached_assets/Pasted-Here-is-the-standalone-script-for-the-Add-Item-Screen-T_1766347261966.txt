@@ -1,0 +1,212 @@
+Here is the standalone script for the Add Item Screen.
+This updates the screen to have a professional "Studio Scanner" aesthetic: clean lines, minimal inputs, and a focus on the image.
+client/screens/AddItemScreen.tsx
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
+  Alert,
+  Image,
+  ScrollView,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardAwareScrollViewCompat } from "../components/KeyboardAwareScrollViewCompat";
+import { Ionicons } from "@expo/vector-icons";
+import { useNavigation } from "@react-navigation/native";
+import * as ImagePicker from "expo-image-picker";
+import * as Haptics from "expo-haptics";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { getAuthClient } from "../lib/authClient";
+import { useTheme } from "@/hooks/useTheme";
+import { THEMES, TYPOGRAPHY, SPACING } from "@/constants/theme";
+
+const CATEGORIES = ["Tops", "Bottoms", "Shoes", "Outerwear", "Accessories", "Dresses", "Activewear", "Formal"];
+
+export default function AddItemScreen() {
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
+  const client = getAuthClient();
+  const { isDark } = useTheme();
+  const theme = isDark ? THEMES.midnight : THEMES.quietLuxury;
+
+  // --- STATE ---
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [brand, setBrand] = useState("");
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+
+  // --- ACTIONS ---
+  const analyzeImage = async () => {
+    if (!imageBase64) return;
+    setIsAnalyzing(true);
+    try {
+      const response = await client.post("/api/analyze-clothing", { image: imageBase64 });
+      const analysis = response.data;
+      if (analysis.name) setName(analysis.name);
+      if (analysis.category && CATEGORIES.includes(analysis.category)) setSelectedCategory(analysis.category);
+      if (analysis.brand) setBrand(analysis.brand);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const addItemMutation = useMutation({
+    mutationFn: async (data: any) => (await client.post("/api/wardrobe", data)).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/wardrobe"] });
+      navigation.goBack();
+    },
+  });
+
+  const pickImage = async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], base64: true, quality: 0.8 });
+    if (!result.canceled && result.assets[0]) {
+      setImageUri(result.assets[0].uri);
+      setImageBase64(`data:image/jpeg;base64,${result.assets[0].base64}`);
+    }
+  };
+
+  const handleSave = () => {
+    if (!name || !selectedCategory) return Alert.alert("Required", "Please add a name and category.");
+    addItemMutation.mutate({ name, category: selectedCategory, imageUrl: imageBase64, tags: [brand].filter(Boolean) });
+  };
+
+  return (
+    <View style={[styles.container, { paddingTop: insets.top, backgroundColor: theme.colors.backgroundRoot }]}>
+      
+      {/* Header */}
+      <View style={[styles.header, { borderBottomColor: theme.colors.border }]}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={{ padding: 8 }}>
+          <Ionicons name="close-outline" size={24} color={theme.colors.text} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>NEW ITEM</Text>
+        <TouchableOpacity onPress={handleSave} disabled={addItemMutation.isPending}>
+          {addItemMutation.isPending ? (
+            <ActivityIndicator color={theme.colors.text} />
+          ) : (
+            <Text style={[styles.saveText, { color: theme.colors.text }]}>SAVE</Text>
+          )}
+        </TouchableOpacity>
+      </View>
+
+      <KeyboardAwareScrollViewCompat contentContainerStyle={styles.content}>
+        
+        {/* Image Area */}
+        <TouchableOpacity 
+          style={[
+            styles.imageUpload, 
+            { backgroundColor: theme.colors.surfaceCard, borderColor: theme.colors.border }
+          ]} 
+          onPress={pickImage}
+        >
+          {imageUri ? (
+            <Image source={{ uri: imageUri }} style={styles.image} />
+          ) : (
+            <View style={styles.uploadPlaceholder}>
+              <Ionicons name="camera-outline" size={32} color={theme.colors.textSecondary} />
+              <Text style={[styles.uploadText, { color: theme.colors.textSecondary }]}>UPLOAD PHOTO</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
+        {imageUri && (
+          <TouchableOpacity 
+            style={[styles.analyzeBtn, { borderColor: theme.colors.border }]} 
+            onPress={analyzeImage} 
+            disabled={isAnalyzing}
+          >
+            {isAnalyzing ? (
+              <ActivityIndicator size="small" color={theme.colors.text} />
+            ) : (
+              <Text style={[styles.analyzeText, { color: theme.colors.text }]}>AUTO-ANALYZE IMAGE</Text>
+            )}
+          </TouchableOpacity>
+        )}
+
+        {/* Form Fields */}
+        <View style={styles.form}>
+          <View style={[styles.inputGroup, { borderBottomColor: theme.colors.border }]}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>NAME</Text>
+            <TextInput 
+              style={[styles.input, { color: theme.colors.text }]} 
+              value={name} 
+              onChangeText={setName} 
+              placeholder="e.g. Black Silk Shirt" 
+              placeholderTextColor={theme.colors.textSecondary} 
+            />
+          </View>
+
+          <View style={styles.categorySection}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary, marginBottom: 12 }]}>CATEGORY</Text>
+            <View style={styles.chipGrid}>
+              {CATEGORIES.map(cat => (
+                <TouchableOpacity 
+                  key={cat} 
+                  onPress={() => setSelectedCategory(cat)} 
+                  style={[
+                    styles.chip, 
+                    { 
+                      backgroundColor: selectedCategory === cat ? theme.colors.text : "transparent", 
+                      borderColor: theme.colors.border 
+                    }
+                  ]}
+                >
+                  <Text style={[
+                    styles.chipText, 
+                    { color: selectedCategory === cat ? theme.colors.textInverse : theme.colors.text }
+                  ]}>
+                    {cat}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          <View style={[styles.inputGroup, { borderBottomColor: theme.colors.border }]}>
+            <Text style={[styles.label, { color: theme.colors.textSecondary }]}>BRAND (OPTIONAL)</Text>
+            <TextInput 
+              style={[styles.input, { color: theme.colors.text }]} 
+              value={brand} 
+              onChangeText={setBrand} 
+              placeholder="e.g. Saint Laurent" 
+              placeholderTextColor={theme.colors.textSecondary} 
+            />
+          </View>
+        </View>
+      </KeyboardAwareScrollViewCompat>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: SPACING.l, paddingVertical: SPACING.m, borderBottomWidth: 1 },
+  headerTitle: { fontFamily: TYPOGRAPHY.serif, fontSize: 16, letterSpacing: 1 },
+  saveText: { fontSize: 12, fontWeight: "600", letterSpacing: 1 },
+  content: { padding: SPACING.l },
+  imageUpload: { height: 350, width: "100%", borderWidth: 1, marginBottom: SPACING.m, justifyContent: "center", alignItems: "center" },
+  image: { width: "100%", height: "100%", resizeMode: "cover" },
+  uploadPlaceholder: { alignItems: "center", gap: 8 },
+  uploadText: { fontSize: 10, letterSpacing: 2 },
+  analyzeBtn: { padding: 12, borderWidth: 1, alignItems: "center", marginBottom: SPACING.xl },
+  analyzeText: { fontSize: 10, letterSpacing: 2, fontWeight: "600" },
+  form: { gap: SPACING.xl },
+  inputGroup: { borderBottomWidth: 1, paddingBottom: 8 },
+  label: { fontSize: 10, letterSpacing: 1, marginBottom: 8 },
+  input: { fontSize: 16, fontFamily: TYPOGRAPHY.serif },
+  categorySection: { marginBottom: SPACING.m },
+  chipGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { borderWidth: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 2 },
+  chipText: { fontSize: 10, letterSpacing: 1 },
+});
+
