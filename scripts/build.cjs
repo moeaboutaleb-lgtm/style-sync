@@ -5,6 +5,7 @@ const { Readable } = require("stream");
 const { pipeline } = require("stream/promises");
 
 let metroProcess = null;
+let metroErrors = [];
 
 function exitWithError(message) {
   console.error(message);
@@ -114,6 +115,27 @@ async function checkMetroHealth() {
   }
 }
 
+async function checkMetroCanBundle() {
+  try {
+    // Try to fetch a simple bundle to verify Metro can actually bundle
+    const testUrl = new URL("http://localhost:8081/client/index.bundle");
+    testUrl.searchParams.set("platform", "ios");
+    testUrl.searchParams.set("dev", "false");
+    testUrl.searchParams.set("hot", "false");
+    testUrl.searchParams.set("lazy", "false");
+    testUrl.searchParams.set("minify", "true");
+    
+    const response = await fetch(testUrl.toString(), {
+      signal: AbortSignal.timeout(10000),
+    });
+    
+    // Even if it fails, if we get a response (not a connection error), Metro is ready
+    return response.status !== 500;
+  } catch {
+    return false;
+  }
+}
+
 async function startMetro(expoPublicDomain) {
   const isRunning = await checkMetroHealth();
   if (isRunning) {
@@ -123,6 +145,10 @@ async function startMetro(expoPublicDomain) {
 
   console.log("Starting Metro...");
   console.log(`Setting EXPO_PUBLIC_DOMAIN=${expoPublicDomain}`);
+  
+  // Clear previous errors
+  metroErrors = [];
+  
   const env = {
     ...process.env,
     EXPO_PUBLIC_DOMAIN: expoPublicDomain,
@@ -142,22 +168,51 @@ async function startMetro(expoPublicDomain) {
   if (metroProcess.stderr) {
     metroProcess.stderr.on("data", (data) => {
       const output = data.toString().trim();
-      if (output) console.error(`[Metro Error] ${output}`);
+      if (output) {
+        console.error(`[Metro Error] ${output}`);
+        // Store error for later display
+        metroErrors.push(output);
+        // Keep only last 50 error lines to avoid memory issues
+        if (metroErrors.length > 50) {
+          metroErrors.shift();
+        }
+      }
     });
   }
 
+  // First wait for Metro to respond to status check
   for (let i = 0; i < 60; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
 
     const healthy = await checkMetroHealth();
     if (healthy) {
-      console.log("Metro ready");
-      return;
+      console.log("Metro status check passed");
+      break;
+    }
+    
+    if (i === 59) {
+      console.error("Metro timeout - status check failed");
+      if (metroErrors.length > 0) {
+        console.error("\n=== Metro Error Output ===");
+        metroErrors.forEach(err => console.error(err));
+        console.error("========================\n");
+      }
+      process.exit(1);
     }
   }
 
-  console.error("Metro timeout");
-  process.exit(1);
+  // Then wait a bit more and verify Metro can actually bundle
+  console.log("Waiting for Metro to be fully ready...");
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  
+  const canBundle = await checkMetroCanBundle();
+  if (!canBundle && metroErrors.length > 0) {
+    console.warn("Metro may not be fully ready, but proceeding with bundle download...");
+    console.warn("Recent Metro errors:");
+    metroErrors.slice(-10).forEach(err => console.warn(`  ${err}`));
+  }
+  
+  console.log("Metro ready");
 }
 
 async function downloadFile(url, outputPath) {
@@ -169,7 +224,28 @@ async function downloadFile(url, outputPath) {
     const response = await fetch(url, { signal: controller.signal });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      // If HTTP 500, try to get response body for more details
+      let errorDetails = `HTTP ${response.status}`;
+      if (response.status === 500) {
+        try {
+          const text = await response.text();
+          if (text) {
+            errorDetails += `: ${text.substring(0, 500)}`;
+          }
+        } catch {
+          // Ignore errors reading response body
+        }
+      }
+      
+      // Include Metro errors if available
+      if (response.status === 500 && metroErrors.length > 0) {
+        errorDetails += "\n\nMetro Error Output:";
+        metroErrors.slice(-20).forEach(err => {
+          errorDetails += `\n  ${err}`;
+        });
+      }
+      
+      throw new Error(errorDetails);
     }
 
     const file = fs.createWriteStream(outputPath);
@@ -275,7 +351,19 @@ async function downloadBundlesAndManifests(timestamp) {
         return `  - ${names[index]}: ${result.reason?.message || result.reason}`;
       });
 
-      exitWithError(`Download failed:\n${errorMessages.join("\n")}`);
+      let errorOutput = `Download failed:\n${errorMessages.join("\n")}`;
+      
+      // Add Metro errors if available and bundle downloads failed
+      const bundleFailures = failures.filter(({ index }) => index < 2);
+      if (bundleFailures.length > 0 && metroErrors.length > 0) {
+        errorOutput += "\n\n=== Metro Error Output ===";
+        metroErrors.slice(-30).forEach(err => {
+          errorOutput += `\n${err}`;
+        });
+        errorOutput += "\n========================\n";
+      }
+
+      exitWithError(errorOutput);
     }
 
     const iosManifest =
