@@ -38,6 +38,14 @@ RUN python3.11 -m venv /app/.venv \
 # Copy application code
 COPY . .
 
+# Railway makes environment variables available during Docker builds
+# These are needed at build time to be baked into the Expo bundle
+# No need to declare ARG - Railway environment variables are automatically available
+# Just validate they exist before building
+
+# Validate that required Expo environment variables are set before building
+RUN node scripts/validate-expo-env.js || (echo "ERROR: Required Expo environment variables are missing. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in Railway Dashboard → Your Service → Variables" && exit 1)
+
 # Build server and Expo static assets
 RUN npm run server:build && npm run expo:static:build
 
