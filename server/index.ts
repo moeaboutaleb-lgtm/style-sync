@@ -152,6 +152,7 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
     const splashConfig = splashPlugin?.[1] || {};
 
     // Generate development manifest compatible with Expo Go
+    // Expo Go requires specific fields: launchAsset, extra.expoClient, extra.expoGo
     const manifest = {
       id: `@${appJson.expo?.slug || "stylesync"}/${appJson.expo?.slug || "stylesync"}`,
       name: appJson.expo?.name || "Style Sync",
@@ -175,17 +176,32 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
         package: appJson.expo?.android?.package || "com.stylesync.app",
       },
       web: appJson.expo?.web || {},
+      runtimeVersion: {
+        policy: "sdkVersion",
+      },
+      // Critical: Expo Go requires launchAsset
+      launchAsset: {
+        url: `${baseUrl}/index.bundle?platform=${platform}&dev=false&hot=false&minify=true`,
+        key: `bundle-${Date.now()}`,
+      },
+      // Critical: Expo Go requires extra.expoClient and extra.expoGo
       extra: {
         ...appJson.expo?.extra,
         eas: {
           projectId: appJson.expo?.extra?.eas?.projectId,
         },
+        expoClient: {
+          hostUri: host,
+        },
+        expoGo: {
+          debuggerHost: host,
+          packagerOpts: {
+            dev: false,
+            strict: false,
+          },
+        },
       },
-      runtimeVersion: {
-        policy: "sdkVersion",
-      },
-      // Bundle URL for Expo Go
-      bundleUrl: `${baseUrl}/index.bundle?platform=${platform}&dev=true&hot=false`,
+      createdAt: new Date().toISOString(),
     };
 
     res.setHeader("expo-protocol-version", "1");
@@ -237,15 +253,22 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   
   try {
     const fetch = (await import("node-fetch")).default;
-    const response = await fetch(bundleUrl);
+    const response = await fetch(bundleUrl, { 
+      timeout: 5000, // 5 second timeout
+      signal: AbortSignal.timeout(5000)
+    });
     if (response.ok) {
       const bundle = await response.text();
       res.setHeader("content-type", "application/javascript");
+      res.setHeader("Cache-Control", "no-cache");
+      log(`Served bundle from Metro for ${platform}`);
       return res.send(bundle);
+    } else {
+      log(`Metro returned ${response.status} for ${platform}, trying static bundles...`);
     }
   } catch (error) {
     // Metro not running, try static bundles
-    log(`Metro not available at ${metroUrl}, trying static bundles...`);
+    log(`Metro not available at ${metroUrl} (${error instanceof Error ? error.message : String(error)}), trying static bundles...`);
   }
 
   // Try to serve static bundle if it exists
@@ -289,13 +312,72 @@ async function serveBundle(platform: string, req: Request, res: Response) {
     }
   }
 
-  // If no static bundle, return error
-  return res.status(404).json({
-    error: "Bundle not found",
-    message: "No static bundle available and Metro bundler is not running. Please build the app first using 'npm run expo:static:build' or run Metro bundler.",
-    platform,
-    metroUrl,
-  });
+  // If no static bundle, log detailed error
+  log(`ERROR: No bundle found for ${platform}`);
+  log(`  - Metro URL checked: ${metroUrl}`);
+  log(`  - Static bundle path checked: ${staticBundlePath}`);
+  log(`  - Static build dir checked: ${staticBuildDir}`);
+  
+  // Return a minimal valid JavaScript bundle that shows an error
+  // This prevents Expo Go from crashing when trying to execute the bundle
+  res.status(200); // Return 200 so Expo Go doesn't treat it as an error
+  res.setHeader("content-type", "application/javascript");
+  res.setHeader("Cache-Control", "no-cache");
+  
+  // Return a minimal React Native bundle that displays an error
+  const errorBundle = `
+// Bundle not found - please build static bundles
+// Run: npm run expo:static:build
+console.error('Bundle not found for platform: ${platform}');
+console.error('Please build static bundles using: npm run expo:static:build');
+
+// Minimal React Native error component
+import { AppRegistry, Text, View, StyleSheet } from 'react-native';
+
+const ErrorScreen = () => (
+  <View style={styles.container}>
+    <Text style={styles.title}>Bundle Not Found</Text>
+    <Text style={styles.message}>
+      The app bundle is not available.{'\\n'}
+      Please build static bundles first.
+    </Text>
+    <Text style={styles.help}>
+      Run: npm run expo:static:build
+    </Text>
+  </View>
+);
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#000',
+    padding: 20,
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#fff',
+    marginBottom: 20,
+  },
+  message: {
+    fontSize: 16,
+    color: '#fff',
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  help: {
+    fontSize: 14,
+    color: '#888',
+    textAlign: 'center',
+  },
+});
+
+AppRegistry.registerComponent('main', () => ErrorScreen);
+`;
+  
+  return res.send(errorBundle);
 }
 
 function configureExpoAndLanding(app: express.Application) {
@@ -313,10 +395,35 @@ function configureExpoAndLanding(app: express.Application) {
   // Bundle endpoint for Expo Go
   app.get("/index.bundle", async (req: Request, res: Response) => {
     const platform = req.query.platform as string || req.header("expo-platform") || "ios";
-    if (platform === "ios" || platform === "android") {
-      return await serveBundle(platform, req, res);
+    
+    // Add CORS headers for Expo Go
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    
+    if (req.method === "OPTIONS") {
+      return res.status(200).end();
     }
-    return res.status(400).json({ error: "Invalid platform" });
+    
+    log(`Bundle request: platform=${platform}, query=${JSON.stringify(req.query)}`);
+    
+    if (platform === "ios" || platform === "android") {
+      try {
+        return await serveBundle(platform, req, res);
+      } catch (error) {
+        log(`Error serving bundle for ${platform}:`, error);
+        res.status(500);
+        res.setHeader("content-type", "application/json");
+        return res.json({ 
+          error: "Failed to serve bundle",
+          platform,
+          message: error instanceof Error ? error.message : String(error)
+        });
+      }
+    }
+    res.status(400);
+    res.setHeader("content-type", "application/json");
+    return res.json({ error: "Invalid platform", platform });
   });
 
   app.use((req: Request, res: Response, next: NextFunction) => {
