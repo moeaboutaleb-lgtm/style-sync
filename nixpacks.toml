@@ -8,6 +8,3 @@ cmds = [
   "source /app/.venv/bin/activate && pip install -r requirements.txt"
 ]
 
-[variables]
-PATH = "/app/.venv/bin:$PATH"
-

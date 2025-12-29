@@ -1099,7 +1099,10 @@ REQUIREMENTS:
         // #endregion
         throw new Error(`Python script not found at ${scriptPath}`);
       }
-      const python = spawn('python3', [scriptPath], {
+      // Use venv Python if available, otherwise fallback to system python3
+      const venvPython = join(currentDir, '.venv', 'bin', 'python3');
+      const pythonPath = (await access(venvPython).then(() => venvPython).catch(() => 'python3'));
+      const python = spawn(pythonPath, [scriptPath], {
         timeout: 45000, // 45 second timeout
         cwd: currentDir,
       });
