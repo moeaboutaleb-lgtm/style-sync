@@ -446,6 +446,7 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
       name: appJson.expo?.name || "Style Sync",
       slug: appJson.expo?.slug || "stylesync",
       version: appJson.expo?.version || "1.0.0",
+      main: "client/index.js", // Required entry point for Expo Go
       orientation: appJson.expo?.orientation || "portrait",
       icon: appJson.expo?.icon || "./assets/images/icon.png",
       scheme: appJson.expo?.scheme || "stylesync",
@@ -480,10 +481,10 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
           projectId: appJson.expo?.extra?.eas?.projectId,
         },
         expoClient: {
-          hostUri: host, // Fixed: should be just host, not host/platform
+          hostUri: baseUrl, // Fixed: Use full URL with protocol
         },
         expoGo: {
-          debuggerHost: host, // Fixed: should be just host, not host/platform
+          debuggerHost: baseUrl, // Fixed: Use full URL with protocol
           packagerOpts: {
             dev: false,
             strict: false,
