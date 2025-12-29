@@ -205,28 +205,57 @@ function checkBundleAvailability(platform: string): {
   const paths: string[] = [];
   let source: string | null = null;
   
-  // Check dist folder (expo export)
+  // Check dist/_expo/static/js/[platform]/ (expo export standard structure)
   const expoExportBundlePaths = [
     path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform, "index.bundle"),
     path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform, "bundle.js"),
+    // Also check for any .js files in the platform directory
+    path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform),
   ];
   
   for (const bundlePath of expoExportBundlePaths) {
-    paths.push(bundlePath);
-    if (fs.existsSync(bundlePath) && !source) {
-      source = bundlePath.replace(process.cwd(), "").replace(/^\//, "");
+    if (bundlePath.endsWith(platform)) {
+      // This is a directory, check for any bundle files inside
+      if (fs.existsSync(bundlePath)) {
+        try {
+          const files = fs.readdirSync(bundlePath);
+          const bundleFiles = files.filter(f => 
+            f.includes('bundle') || f.endsWith('.js')
+          );
+          if (bundleFiles.length > 0) {
+            const actualPath = path.resolve(bundlePath, bundleFiles[0]);
+            paths.push(actualPath);
+            if (!source) {
+              source = `dist/_expo/static/js/${platform}/${bundleFiles[0]}`;
+            }
+          }
+        } catch (error) {
+          // Directory exists but can't read it
+        }
+      }
+    } else {
+      paths.push(bundlePath);
+      if (fs.existsSync(bundlePath) && !source) {
+        source = bundlePath.replace(process.cwd(), "").replace(/^\//, "");
+      }
     }
   }
   
-  // Check dist/bundles folder
+  // Check dist/bundles folder (alternative expo export structure)
   const distBundlesDir = path.resolve(process.cwd(), "dist", "bundles");
   if (fs.existsSync(distBundlesDir)) {
-    const bundleFiles = fs.readdirSync(distBundlesDir)
-      .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle')));
-    if (bundleFiles.length > 0) {
-      const bundlePath = path.resolve(distBundlesDir, bundleFiles[0]);
-      paths.push(bundlePath);
-      if (!source) source = `dist/bundles/${bundleFiles[0]}`;
+    try {
+      const bundleFiles = fs.readdirSync(distBundlesDir)
+        .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle')))
+        .sort()
+        .reverse(); // Get most recent first
+      if (bundleFiles.length > 0) {
+        const bundlePath = path.resolve(distBundlesDir, bundleFiles[0]);
+        paths.push(bundlePath);
+        if (!source) source = `dist/bundles/${bundleFiles[0]}`;
+      }
+    } catch (error) {
+      // Can't read directory
     }
   }
   
@@ -543,37 +572,54 @@ async function serveBundle(platform: string, req: Request, res: Response) {
 
   // Try to serve from Expo export dist folder first (npx expo export)
   // Expo export creates bundles in dist/_expo/static/js/[platform]/
-  const expoExportBundlePaths = [
-    path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform, "index.bundle"),
-    path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform, "bundle.js"),
-    path.resolve(process.cwd(), "dist", "bundles", `${platform}-*.js`),
-  ];
+  addLog(`[BUNDLE] Checking dist folder for ${platform} bundles...`);
   
-  for (const bundlePath of expoExportBundlePaths) {
-    // Handle glob patterns
-    if (bundlePath.includes('*')) {
-      const dir = path.dirname(bundlePath);
-      const pattern = path.basename(bundlePath);
-      if (fs.existsSync(dir)) {
-        const files = fs.readdirSync(dir)
-          .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle')))
-          .sort()
-          .reverse();
-        if (files.length > 0) {
-          const actualPath = path.resolve(dir, files[0]);
-          const bundle = fs.readFileSync(actualPath, "utf-8");
-          addLog(`[BUNDLE] Found bundle in dist folder: ${files[0]} (${bundle.length} bytes)`);
-          log(`[BUNDLE] Found bundle in dist folder: ${files[0]}`);
-          res.setHeader("content-type", "application/javascript");
-          return res.send(bundle);
-        }
+  // Check dist/_expo/static/js/[platform]/ (standard expo export structure)
+  const expoStaticDir = path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform);
+  if (fs.existsSync(expoStaticDir)) {
+    try {
+      const files = fs.readdirSync(expoStaticDir);
+      const bundleFiles = files.filter(f => 
+        f.includes('bundle') || f.endsWith('.js')
+      ).sort();
+      
+      if (bundleFiles.length > 0) {
+        // Prefer index.bundle, then bundle.js, then any other bundle file
+        const preferredOrder = ['index.bundle', 'bundle.js'];
+        let selectedFile = bundleFiles.find(f => preferredOrder.includes(f));
+        if (!selectedFile) selectedFile = bundleFiles[0];
+        
+        const bundlePath = path.resolve(expoStaticDir, selectedFile);
+        const bundle = fs.readFileSync(bundlePath, "utf-8");
+        addLog(`[BUNDLE] Found bundle in dist/_expo/static/js/${platform}/${selectedFile} (${bundle.length} bytes)`);
+        log(`[BUNDLE] Found bundle in dist/_expo/static/js/${platform}/${selectedFile}`);
+        res.setHeader("content-type", "application/javascript");
+        return res.send(bundle);
       }
-    } else if (fs.existsSync(bundlePath)) {
-      const bundle = fs.readFileSync(bundlePath, "utf-8");
-      addLog(`[BUNDLE] Found bundle in dist folder for ${platform} (${bundle.length} bytes)`);
-      log(`[BUNDLE] Found bundle in dist folder for ${platform}`);
-      res.setHeader("content-type", "application/javascript");
-      return res.send(bundle);
+    } catch (error) {
+      addLog(`[BUNDLE] Error reading dist/_expo/static/js/${platform}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  
+  // Check dist/bundles/ (alternative expo export structure)
+  const distBundlesDir = path.resolve(process.cwd(), "dist", "bundles");
+  if (fs.existsSync(distBundlesDir)) {
+    try {
+      const files = fs.readdirSync(distBundlesDir)
+        .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle')))
+        .sort()
+        .reverse(); // Get most recent first
+      
+      if (files.length > 0) {
+        const bundlePath = path.resolve(distBundlesDir, files[0]);
+        const bundle = fs.readFileSync(bundlePath, "utf-8");
+        addLog(`[BUNDLE] Found bundle in dist/bundles/${files[0]} (${bundle.length} bytes)`);
+        log(`[BUNDLE] Found bundle in dist/bundles/${files[0]}`);
+        res.setHeader("content-type", "application/javascript");
+        return res.send(bundle);
+      }
+    } catch (error) {
+      addLog(`[BUNDLE] Error reading dist/bundles: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -625,18 +671,24 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   // If no static bundle, return a minimal valid React Native bundle
   // CRITICAL: Expo Go crashes if it receives JSON or invalid JS
   // We MUST return valid JavaScript that registers a component
+  const distDir = path.resolve(process.cwd(), "dist");
+  const expoStaticDir = path.resolve(distDir, "_expo", "static", "js", platform);
+  const distBundlesDir = path.resolve(distDir, "bundles");
+  
   const errorMsg = `ERROR: No bundle found for ${platform}`;
   addLog(errorMsg);
   addLog(`  - Metro URL checked: ${metroUrl}`);
-  addLog(`  - Static bundle path checked: ${staticBundlePath}`);
+  addLog(`  - dist/_expo/static/js/${platform}/ checked: ${fs.existsSync(expoStaticDir) ? 'exists' : 'missing'}`);
+  addLog(`  - dist/bundles/ checked: ${fs.existsSync(distBundlesDir) ? 'exists' : 'missing'}`);
+  addLog(`  - static-build/${platform}/ checked: ${fs.existsSync(staticBundlePath) ? 'exists' : 'missing'}`);
   addLog(`  - Static build dir checked: ${staticBuildDir}`);
-  addLog(`  - Dist folder checked: ${path.resolve(process.cwd(), "dist")}`);
   addLog(`[BUNDLE] Returning minimal valid bundle to prevent Expo Go crash`);
   log(`ERROR: No bundle found for ${platform}`);
   log(`  - Metro URL checked: ${metroUrl}`);
-  log(`  - Static bundle path checked: ${staticBundlePath}`);
+  log(`  - dist/_expo/static/js/${platform}/ checked: ${fs.existsSync(expoStaticDir) ? 'exists' : 'missing'}`);
+  log(`  - dist/bundles/ checked: ${fs.existsSync(distBundlesDir) ? 'exists' : 'missing'}`);
+  log(`  - static-build/${platform}/ checked: ${fs.existsSync(staticBundlePath) ? 'exists' : 'missing'}`);
   log(`  - Static build dir checked: ${staticBuildDir}`);
-  log(`  - Dist folder checked: ${path.resolve(process.cwd(), "dist")}`);
   log(`[BUNDLE] Returning minimal valid bundle to prevent Expo Go crash`);
   
   res.status(200);
