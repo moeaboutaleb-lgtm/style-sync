@@ -39,13 +39,7 @@ function stripProtocol(domain) {
 }
 
 function getDeploymentDomain() {
-  // Check command line argument first
-  const domainArg = process.argv.find(arg => arg.startsWith('--domain='));
-  if (domainArg) {
-    return stripProtocol(domainArg.split('=')[1]);
-  }
-
-  // Check Replit deployment environment variables
+  // Check Replit deployment environment variables first
   if (process.env.REPLIT_INTERNAL_APP_DOMAIN) {
     return stripProtocol(process.env.REPLIT_INTERNAL_APP_DOMAIN);
   }
@@ -54,23 +48,14 @@ function getDeploymentDomain() {
     return stripProtocol(process.env.REPLIT_DEV_DOMAIN);
   }
 
-  // Check Railway domain
-  if (process.env.RAILWAY_PUBLIC_DOMAIN) {
-    return stripProtocol(process.env.RAILWAY_PUBLIC_DOMAIN);
-  }
-
   if (process.env.EXPO_PUBLIC_DOMAIN) {
     return stripProtocol(process.env.EXPO_PUBLIC_DOMAIN);
   }
 
-  // For local builds, use a placeholder that can be updated later
-  console.warn(
-    "WARNING: No deployment domain found. Using placeholder 'style-sync-production.up.railway.app'",
+  console.error(
+    "ERROR: No deployment domain found. Set REPLIT_INTERNAL_APP_DOMAIN, REPLIT_DEV_DOMAIN, or EXPO_PUBLIC_DOMAIN",
   );
-  console.warn(
-    "Set EXPO_PUBLIC_DOMAIN, RAILWAY_PUBLIC_DOMAIN, or use --domain=your-domain.com",
-  );
-  return "style-sync-production.up.railway.app";
+  process.exit(1);
 }
 
 function prepareDirectories(timestamp) {
@@ -202,8 +187,6 @@ async function downloadFile(url, outputPath) {
 }
 
 async function downloadBundle(platform, timestamp) {
-  // Metro serves bundles based on package.json "main" field
-  // Since main is "client/index.js", Metro serves at /client/index.bundle
   const url = new URL("http://localhost:8081/client/index.bundle");
   url.searchParams.set("platform", platform);
   url.searchParams.set("dev", "false");

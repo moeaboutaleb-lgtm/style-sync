@@ -10,8 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.stylesync.app",
-      "jsEngine": "jsc"
+      "bundleIdentifier": "com.stylesync.app"
     },
     "android": {
       "adaptiveIcon": {
@@ -20,8 +19,7 @@
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-      "package": "com.stylesync.app",
-      "jsEngine": "jsc"
+      "package": "com.stylesync.app"
     },
     "web": {
       "output": "single",
