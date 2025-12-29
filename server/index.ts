@@ -191,10 +191,10 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
           projectId: appJson.expo?.extra?.eas?.projectId,
         },
         expoClient: {
-          hostUri: host,
+          hostUri: `${host}/${platform}`,
         },
         expoGo: {
-          debuggerHost: host,
+          debuggerHost: `${host}/${platform}`,
           packagerOpts: {
             dev: false,
             strict: false,
@@ -247,9 +247,12 @@ function serveLandingPage({
 }
 
 async function serveBundle(platform: string, req: Request, res: Response) {
+  log(`[BUNDLE] Attempting to serve bundle for ${platform}`);
+  
   // First, try to proxy to Metro if it's running (for development)
   const metroUrl = process.env.METRO_URL || "http://localhost:8081";
   const bundleUrl = `${metroUrl}/index.bundle?platform=${platform}&dev=false&hot=false&minify=true`;
+  log(`[BUNDLE] Trying Metro at ${metroUrl}...`);
   
   try {
     const fetch = (await import("node-fetch")).default;
@@ -318,64 +321,25 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   log(`  - Static bundle path checked: ${staticBundlePath}`);
   log(`  - Static build dir checked: ${staticBuildDir}`);
   
-  // Return a minimal valid JavaScript bundle that shows an error
-  // This prevents Expo Go from crashing when trying to execute the bundle
-  res.status(200); // Return 200 so Expo Go doesn't treat it as an error
+  // Return a minimal valid JavaScript that won't crash Expo Go
+  // This is a fallback when no bundle is available
+  res.status(200);
   res.setHeader("content-type", "application/javascript");
   res.setHeader("Cache-Control", "no-cache");
   
-  // Return a minimal React Native bundle that displays an error
-  const errorBundle = `
-// Bundle not found - please build static bundles
-// Run: npm run expo:static:build
-console.error('Bundle not found for platform: ${platform}');
-console.error('Please build static bundles using: npm run expo:static:build');
-
-// Minimal React Native error component
-import { AppRegistry, Text, View, StyleSheet } from 'react-native';
-
-const ErrorScreen = () => (
-  <View style={styles.container}>
-    <Text style={styles.title}>Bundle Not Found</Text>
-    <Text style={styles.message}>
-      The app bundle is not available.{'\\n'}
-      Please build static bundles first.
-    </Text>
-    <Text style={styles.help}>
-      Run: npm run expo:static:build
-    </Text>
-  </View>
-);
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#000',
-    padding: 20,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#fff',
-    marginBottom: 20,
-  },
-  message: {
-    fontSize: 16,
-    color: '#fff',
-    textAlign: 'center',
-    marginBottom: 20,
-  },
-  help: {
-    fontSize: 14,
-    color: '#888',
-    textAlign: 'center',
-  },
-});
-
-AppRegistry.registerComponent('main', () => ErrorScreen);
-`;
+  // Return a simple error message as plain JavaScript
+  // This prevents Expo Go from crashing due to syntax errors
+  const errorBundle = `(function() {
+  'use strict';
+  console.error('[Expo] Bundle not found for platform: ${platform}');
+  console.error('[Expo] Please build static bundles using: npm run expo:static:build');
+  console.error('[Expo] Domain: ${baseUrl}');
+  
+  // Return a minimal module that won't crash
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {};
+  }
+})();`;
   
   return res.send(errorBundle);
 }
@@ -405,7 +369,7 @@ function configureExpoAndLanding(app: express.Application) {
       return res.status(200).end();
     }
     
-    log(`Bundle request: platform=${platform}, query=${JSON.stringify(req.query)}`);
+    log(`[BUNDLE] Request received: platform=${platform}, query=${JSON.stringify(req.query)}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`);
     
     if (platform === "ios" || platform === "android") {
       try {
@@ -436,7 +400,10 @@ function configureExpoAndLanding(app: express.Application) {
     }
 
     const platform = req.header("expo-platform");
+    log(`[MANIFEST] Request: path=${req.path}, platform=${platform}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`);
+    
     if (platform && (platform === "ios" || platform === "android")) {
+      log(`[MANIFEST] Serving manifest for ${platform}`);
       return serveExpoManifest(platform, req, res);
     }
 
