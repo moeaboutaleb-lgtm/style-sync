@@ -11,6 +11,19 @@ import * as path from "path";
 const app = express();
 const log = console.log;
 
+// Store recent logs for debug endpoint
+const recentLogs: Array<{ timestamp: string; message: string }> = [];
+const MAX_LOGS = 50;
+
+function addLog(message: string) {
+  const timestamp = new Date().toISOString();
+  recentLogs.push({ timestamp, message });
+  if (recentLogs.length > MAX_LOGS) {
+    recentLogs.shift();
+  }
+  console.log(`[${timestamp}] ${message}`);
+}
+
 declare module "http" {
   interface IncomingMessage {
     rawBody: unknown;
@@ -116,6 +129,215 @@ function getAppName(): string {
   }
 }
 
+async function checkMetroConnection(): Promise<{ available: boolean; url: string; error?: string }> {
+  const metroUrl = process.env.METRO_URL || "http://localhost:8081";
+  const bundleUrl = `${metroUrl}/index.bundle?platform=ios&dev=false&hot=false&minify=true`;
+  
+  try {
+    const fetch = (await import("node-fetch")).default;
+    const response = await fetch(bundleUrl, {
+      timeout: 2000,
+      signal: AbortSignal.timeout(2000)
+    });
+    return {
+      available: response.ok,
+      url: metroUrl,
+      error: response.ok ? undefined : `Metro returned ${response.status}`
+    };
+  } catch (error) {
+    return {
+      available: false,
+      url: metroUrl,
+      error: error instanceof Error ? error.message : String(error)
+    };
+  }
+}
+
+function checkManifestAvailability(platform: string): {
+  available: boolean;
+  source: string | null;
+  paths: string[];
+} {
+  const paths: string[] = [];
+  let source: string | null = null;
+  
+  // Check dist folder (expo export)
+  const distBundlesDir = path.resolve(process.cwd(), "dist", "bundles");
+  if (fs.existsSync(distBundlesDir)) {
+    const manifestFiles = fs.readdirSync(distBundlesDir)
+      .filter(f => f.startsWith(`${platform}-`) && f.endsWith('.json'));
+    if (manifestFiles.length > 0) {
+      const manifestPath = path.resolve(distBundlesDir, manifestFiles[0]);
+      paths.push(manifestPath);
+      if (!source) source = `dist/bundles/${manifestFiles[0]}`;
+    }
+  }
+  
+  // Check static-build folder
+  const staticManifestPath = path.resolve(
+    process.cwd(),
+    "static-build",
+    platform,
+    "manifest.json",
+  );
+  paths.push(staticManifestPath);
+  if (fs.existsSync(staticManifestPath) && !source) {
+    source = `static-build/${platform}/manifest.json`;
+  }
+  
+  // Dynamic generation is always available
+  if (!source) {
+    source = "dynamic (generated from app.json)";
+  }
+  
+  return {
+    available: true, // Always available (can be generated)
+    source,
+    paths
+  };
+}
+
+function checkBundleAvailability(platform: string): {
+  available: boolean;
+  source: string | null;
+  paths: string[];
+} {
+  const paths: string[] = [];
+  let source: string | null = null;
+  
+  // Check dist folder (expo export)
+  const expoExportBundlePaths = [
+    path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform, "index.bundle"),
+    path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform, "bundle.js"),
+  ];
+  
+  for (const bundlePath of expoExportBundlePaths) {
+    paths.push(bundlePath);
+    if (fs.existsSync(bundlePath) && !source) {
+      source = bundlePath.replace(process.cwd(), "").replace(/^\//, "");
+    }
+  }
+  
+  // Check dist/bundles folder
+  const distBundlesDir = path.resolve(process.cwd(), "dist", "bundles");
+  if (fs.existsSync(distBundlesDir)) {
+    const bundleFiles = fs.readdirSync(distBundlesDir)
+      .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle')));
+    if (bundleFiles.length > 0) {
+      const bundlePath = path.resolve(distBundlesDir, bundleFiles[0]);
+      paths.push(bundlePath);
+      if (!source) source = `dist/bundles/${bundleFiles[0]}`;
+    }
+  }
+  
+  // Check static-build folder
+  const staticBundlePath = path.resolve(
+    process.cwd(),
+    "static-build",
+    platform,
+    "bundle.js",
+  );
+  paths.push(staticBundlePath);
+  if (fs.existsSync(staticBundlePath) && !source) {
+    source = `static-build/${platform}/bundle.js`;
+  }
+  
+  // Check static-build with timestamp
+  const staticBuildDir = path.resolve(process.cwd(), "static-build");
+  if (fs.existsSync(staticBuildDir)) {
+    const dirs = fs.readdirSync(staticBuildDir, { withFileTypes: true })
+      .filter(dirent => dirent.isDirectory())
+      .map(dirent => dirent.name)
+      .sort()
+      .reverse();
+    
+    for (const dir of dirs) {
+      const bundlePath = path.resolve(
+        staticBuildDir,
+        dir,
+        "_expo",
+        "static",
+        "js",
+        platform,
+        "bundle.js",
+      );
+      paths.push(bundlePath);
+      if (fs.existsSync(bundlePath) && !source) {
+        source = `static-build/${dir}/_expo/static/js/${platform}/bundle.js`;
+      }
+    }
+  }
+  
+  return {
+    available: source !== null,
+    source,
+    paths
+  };
+}
+
+async function getExpoDebugInfo(req: Request): Promise<any> {
+  const forwardedProto = req.header("x-forwarded-proto");
+  const protocol = forwardedProto || req.protocol || "https";
+  const forwardedHost = req.header("x-forwarded-host");
+  const host = forwardedHost || req.get("host");
+  const baseUrl = `${protocol}://${host}`;
+  
+  const metroStatus = await checkMetroConnection();
+  
+  const iosManifest = checkManifestAvailability("ios");
+  const androidManifest = checkManifestAvailability("android");
+  const iosBundle = checkBundleAvailability("ios");
+  const androidBundle = checkBundleAvailability("android");
+  
+  return {
+    timestamp: new Date().toISOString(),
+    server: {
+      host,
+      protocol,
+      baseUrl,
+      port: process.env.PORT || "5000",
+      nodeEnv: process.env.NODE_ENV || "development",
+    },
+    metro: metroStatus,
+    platforms: {
+      ios: {
+        manifest: {
+          available: iosManifest.available,
+          source: iosManifest.source,
+          paths: iosManifest.paths,
+          testUrl: `${baseUrl}/manifest?platform=ios`,
+        },
+        bundle: {
+          available: iosBundle.available,
+          source: iosBundle.source,
+          paths: iosBundle.paths,
+          testUrl: `${baseUrl}/index.bundle?platform=ios&dev=false&hot=false&minify=true`,
+        },
+      },
+      android: {
+        manifest: {
+          available: androidManifest.available,
+          source: androidManifest.source,
+          paths: androidManifest.paths,
+          testUrl: `${baseUrl}/manifest?platform=android`,
+        },
+        bundle: {
+          available: androidBundle.available,
+          source: androidBundle.source,
+          paths: androidBundle.paths,
+          testUrl: `${baseUrl}/index.bundle?platform=android&dev=false&hot=false&minify=true`,
+        },
+      },
+    },
+    environment: {
+      EXPO_PUBLIC_DOMAIN: process.env.EXPO_PUBLIC_DOMAIN,
+      RAILWAY_PUBLIC_DOMAIN: process.env.RAILWAY_PUBLIC_DOMAIN,
+      METRO_URL: process.env.METRO_URL,
+      LOCAL_IP: process.env.LOCAL_IP,
+    },
+  };
+}
+
 function serveExpoManifest(platform: string, req: Request, res: Response) {
   // First, try to serve from Expo export dist folder (npx expo export)
   const expoExportManifest = path.resolve(
@@ -142,6 +364,7 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
     
     if (manifestFiles.length > 0) {
       const manifestPath = path.resolve(distBundlesDir, manifestFiles[0]);
+      addLog(`[MANIFEST] Found manifest in dist folder: ${manifestFiles[0]}`);
       log(`[MANIFEST] Found manifest in dist folder: ${manifestFiles[0]}`);
       res.setHeader("expo-protocol-version", "1");
       res.setHeader("expo-sfv-version", "0");
@@ -160,6 +383,7 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
   );
 
   if (fs.existsSync(manifestPath)) {
+    addLog(`[MANIFEST] Found manifest in static-build folder`);
     log(`[MANIFEST] Found manifest in static-build folder`);
     res.setHeader("expo-protocol-version", "1");
     res.setHeader("expo-sfv-version", "0");
@@ -239,11 +463,13 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
       createdAt: new Date().toISOString(),
     };
 
+    addLog(`[MANIFEST] Generated dynamic manifest for ${platform}`);
     res.setHeader("expo-protocol-version", "1");
     res.setHeader("expo-sfv-version", "0");
     res.setHeader("content-type", "application/json");
     res.send(JSON.stringify(manifest, null, 2));
   } catch (error) {
+    addLog(`[MANIFEST] Error generating manifest: ${error}`);
     log("Error generating manifest:", error);
     return res
       .status(500)
@@ -282,11 +508,13 @@ function serveLandingPage({
 }
 
 async function serveBundle(platform: string, req: Request, res: Response) {
+  addLog(`[BUNDLE] Attempting to serve bundle for ${platform}`);
   log(`[BUNDLE] Attempting to serve bundle for ${platform}`);
   
   // First, try to proxy to Metro if it's running (for development)
   const metroUrl = process.env.METRO_URL || "http://localhost:8081";
   const bundleUrl = `${metroUrl}/index.bundle?platform=${platform}&dev=false&hot=false&minify=true`;
+  addLog(`[BUNDLE] Trying Metro at ${metroUrl}...`);
   log(`[BUNDLE] Trying Metro at ${metroUrl}...`);
   
   try {
@@ -299,14 +527,18 @@ async function serveBundle(platform: string, req: Request, res: Response) {
       const bundle = await response.text();
       res.setHeader("content-type", "application/javascript");
       res.setHeader("Cache-Control", "no-cache");
+      addLog(`[BUNDLE] Served bundle from Metro for ${platform} (${bundle.length} bytes)`);
       log(`Served bundle from Metro for ${platform}`);
       return res.send(bundle);
     } else {
+      addLog(`[BUNDLE] Metro returned ${response.status} for ${platform}, trying static bundles...`);
       log(`Metro returned ${response.status} for ${platform}, trying static bundles...`);
     }
   } catch (error) {
     // Metro not running, try static bundles
-    log(`Metro not available at ${metroUrl} (${error instanceof Error ? error.message : String(error)}), trying static bundles...`);
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    addLog(`[BUNDLE] Metro not available at ${metroUrl} (${errorMsg}), trying static bundles...`);
+    log(`Metro not available at ${metroUrl} (${errorMsg}), trying static bundles...`);
   }
 
   // Try to serve from Expo export dist folder first (npx expo export)
@@ -329,16 +561,18 @@ async function serveBundle(platform: string, req: Request, res: Response) {
           .reverse();
         if (files.length > 0) {
           const actualPath = path.resolve(dir, files[0]);
+          const bundle = fs.readFileSync(actualPath, "utf-8");
+          addLog(`[BUNDLE] Found bundle in dist folder: ${files[0]} (${bundle.length} bytes)`);
           log(`[BUNDLE] Found bundle in dist folder: ${files[0]}`);
           res.setHeader("content-type", "application/javascript");
-          const bundle = fs.readFileSync(actualPath, "utf-8");
           return res.send(bundle);
         }
       }
     } else if (fs.existsSync(bundlePath)) {
+      const bundle = fs.readFileSync(bundlePath, "utf-8");
+      addLog(`[BUNDLE] Found bundle in dist folder for ${platform} (${bundle.length} bytes)`);
       log(`[BUNDLE] Found bundle in dist folder for ${platform}`);
       res.setHeader("content-type", "application/javascript");
-      const bundle = fs.readFileSync(bundlePath, "utf-8");
       return res.send(bundle);
     }
   }
@@ -352,9 +586,10 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   );
 
   if (fs.existsSync(staticBundlePath)) {
+    const bundle = fs.readFileSync(staticBundlePath, "utf-8");
+    addLog(`[BUNDLE] Found bundle in static-build for ${platform} (${bundle.length} bytes)`);
     log(`[BUNDLE] Found bundle in static-build for ${platform}`);
     res.setHeader("content-type", "application/javascript");
-    const bundle = fs.readFileSync(staticBundlePath, "utf-8");
     return res.send(bundle);
   }
 
@@ -378,9 +613,10 @@ async function serveBundle(platform: string, req: Request, res: Response) {
         "bundle.js",
       );
       if (fs.existsSync(bundlePath)) {
+        const bundle = fs.readFileSync(bundlePath, "utf-8");
+        addLog(`[BUNDLE] Found bundle in static-build/${dir} for ${platform} (${bundle.length} bytes)`);
         log(`[BUNDLE] Found bundle in static-build/${dir} for ${platform}`);
         res.setHeader("content-type", "application/javascript");
-        const bundle = fs.readFileSync(bundlePath, "utf-8");
         return res.send(bundle);
       }
     }
@@ -389,6 +625,13 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   // If no static bundle, return a minimal valid React Native bundle
   // CRITICAL: Expo Go crashes if it receives JSON or invalid JS
   // We MUST return valid JavaScript that registers a component
+  const errorMsg = `ERROR: No bundle found for ${platform}`;
+  addLog(errorMsg);
+  addLog(`  - Metro URL checked: ${metroUrl}`);
+  addLog(`  - Static bundle path checked: ${staticBundlePath}`);
+  addLog(`  - Static build dir checked: ${staticBuildDir}`);
+  addLog(`  - Dist folder checked: ${path.resolve(process.cwd(), "dist")}`);
+  addLog(`[BUNDLE] Returning minimal valid bundle to prevent Expo Go crash`);
   log(`ERROR: No bundle found for ${platform}`);
   log(`  - Metro URL checked: ${metroUrl}`);
   log(`  - Static bundle path checked: ${staticBundlePath}`);
@@ -417,6 +660,60 @@ function configureExpoAndLanding(app: express.Application) {
   const landingPageTemplate = fs.readFileSync(templatePath, "utf-8");
   const appName = getAppName();
 
+  // Debug API endpoint for Expo status
+  app.get("/api/debug/expo", async (req: Request, res: Response) => {
+    try {
+      const debugInfo = await getExpoDebugInfo(req);
+      res.json(debugInfo);
+    } catch (error) {
+      res.status(500).json({
+        error: "Failed to get debug info",
+        message: error instanceof Error ? error.message : String(error)
+      });
+    }
+  });
+
+  // Debug API endpoint for recent logs
+  app.get("/api/debug/logs", (req: Request, res: Response) => {
+    const limit = parseInt(req.query.limit as string || "50", 10);
+    const logs = recentLogs.slice(-limit);
+    res.json({
+      count: logs.length,
+      total: recentLogs.length,
+      logs: logs
+    });
+  });
+
+  // Debug HTML page
+  app.get("/debug/expo", async (req: Request, res: Response) => {
+    try {
+      const debugTemplatePath = path.resolve(
+        process.cwd(),
+        "server",
+        "templates",
+        "debug-expo.html",
+      );
+      
+      if (!fs.existsSync(debugTemplatePath)) {
+        return res.status(404).send("Debug template not found");
+      }
+      
+      const debugTemplate = fs.readFileSync(debugTemplatePath, "utf-8");
+      const forwardedProto = req.header("x-forwarded-proto");
+      const protocol = forwardedProto || req.protocol || "https";
+      const forwardedHost = req.header("x-forwarded-host");
+      const host = forwardedHost || req.get("host");
+      const baseUrl = `${protocol}://${host}`;
+      
+      const html = debugTemplate.replace(/BASE_URL_PLACEHOLDER/g, baseUrl);
+      
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.status(200).send(html);
+    } catch (error) {
+      res.status(500).send(`Error loading debug page: ${error}`);
+    }
+  });
+
   log("Serving static Expo files with dynamic manifest routing");
 
   // Bundle endpoint for Expo Go
@@ -432,12 +729,16 @@ function configureExpoAndLanding(app: express.Application) {
       return res.status(200).end();
     }
     
-    log(`[BUNDLE] Request received: platform=${platform}, query=${JSON.stringify(req.query)}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`);
+    const logMsg = `[BUNDLE] Request received: platform=${platform}, query=${JSON.stringify(req.query)}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`;
+    addLog(logMsg);
+    log(logMsg);
     
     if (platform === "ios" || platform === "android") {
       try {
         return await serveBundle(platform, req, res);
       } catch (error) {
+        const errorMsg = `Error serving bundle for ${platform}: ${error instanceof Error ? error.message : String(error)}`;
+        addLog(errorMsg);
         log(`Error serving bundle for ${platform}:`, error);
         res.status(500);
         res.setHeader("content-type", "application/json");
@@ -456,14 +757,18 @@ function configureExpoAndLanding(app: express.Application) {
   // Handle /manifest route explicitly (for direct browser access or Expo Go)
   app.get("/manifest", (req: Request, res: Response) => {
     const platform = req.header("expo-platform") || req.query.platform as string || "ios";
-    log(`[MANIFEST] /manifest request: platform=${platform}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`);
+    const logMsg = `[MANIFEST] /manifest request: platform=${platform}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`;
+    addLog(logMsg);
+    log(logMsg);
     
     if (platform === "ios" || platform === "android") {
+      addLog(`[MANIFEST] Serving manifest for ${platform}`);
       log(`[MANIFEST] Serving manifest for ${platform}`);
       return serveExpoManifest(platform, req, res);
     }
     
     // Default to iOS if no platform specified
+    addLog(`[MANIFEST] No platform specified, defaulting to ios`);
     log(`[MANIFEST] No platform specified, defaulting to ios`);
     return serveExpoManifest("ios", req, res);
   });
@@ -478,9 +783,12 @@ function configureExpoAndLanding(app: express.Application) {
     }
 
     const platform = req.header("expo-platform");
-    log(`[MANIFEST] / request: path=${req.path}, platform=${platform}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`);
+    const logMsg = `[MANIFEST] / request: path=${req.path}, platform=${platform}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`;
+    addLog(logMsg);
+    log(logMsg);
     
     if (platform && (platform === "ios" || platform === "android")) {
+      addLog(`[MANIFEST] Serving manifest for ${platform} from /`);
       log(`[MANIFEST] Serving manifest for ${platform} from /`);
       return serveExpoManifest(platform, req, res);
     }
