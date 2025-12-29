@@ -47,6 +47,9 @@ Railway is recommended for its simplicity and free tier.
      - `SESSION_SECRET`
      - `PORT` (optional, defaults to 5000)
      - `NODE_ENV=production`
+     - `EXPO_PUBLIC_DOMAIN` (set to your Railway URL, e.g., `https://yourapp.up.railway.app`)
+       - **Important:** This is required for Expo builds. Set it to your Railway deployment URL.
+       - If not set, the build will use a placeholder domain and may need URL updates later.
 
 4. **Configure Build Settings:**
    - Railway auto-detects, but verify:

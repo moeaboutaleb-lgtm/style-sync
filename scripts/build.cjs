@@ -52,10 +52,19 @@ function getDeploymentDomain() {
     return stripProtocol(process.env.EXPO_PUBLIC_DOMAIN);
   }
 
-  console.error(
-    "ERROR: No deployment domain found. Set REPLIT_INTERNAL_APP_DOMAIN, REPLIT_DEV_DOMAIN, or EXPO_PUBLIC_DOMAIN",
+  // Check Railway's automatically provided domain
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) {
+    return stripProtocol(process.env.RAILWAY_PUBLIC_DOMAIN);
+  }
+
+  // Fallback: use placeholder domain with warning
+  // This allows the build to complete, but URLs will need to be updated
+  console.warn(
+    "WARNING: No deployment domain found. Using placeholder domain 'localhost'.",
+    "Set EXPO_PUBLIC_DOMAIN or RAILWAY_PUBLIC_DOMAIN for production builds.",
+    "Manifest URLs will use 'localhost' and may need to be updated later."
   );
-  process.exit(1);
+  return "localhost";
 }
 
 function prepareDirectories(timestamp) {
