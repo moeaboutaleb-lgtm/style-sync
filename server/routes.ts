@@ -1155,13 +1155,18 @@ REQUIREMENTS:
           }
         });
         
-        python.on('error', (error) => {
+        python.on('error', (error: any) => {
           clearTimeout(timeoutHandle);
           // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1118',message:'remove-background: Process error event',data:{errorMessage:error.message,errorName:error.name,errorCode:(error as any).code},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'5'})}).catch(()=>{});
+          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1118',message:'remove-background: Process error event',data:{errorMessage:error.message,errorName:error.name,errorCode:error.code},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'5'})}).catch(()=>{});
           // #endregion
           console.error("Python process error:", error);
-          reject(error);
+          // Provide more helpful error message for ENOENT (Python not found)
+          if (error.code === 'ENOENT') {
+            reject(new Error('Python 3 is not installed. Background removal requires Python 3.11+ and the rembg library. Please install Python and run: pip install rembg pillow onnxruntime'));
+          } else {
+            reject(error);
+          }
         });
       });
       
