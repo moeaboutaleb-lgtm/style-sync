@@ -2,6 +2,9 @@
   "name": "my-app",
   "main": "client/index.js",
   "version": "1.0.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "npm run server:prod",
     "dev": "npm run server:dev & npm run expo:dev:local",
