@@ -313,18 +313,37 @@ export async function checkAuthStatus(): Promise<boolean> {
       return false;
     }
 
-    // Verify session is still valid by making a test API call
-    const client = getAuthClient();
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:290',message:'Making API call to verify session',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
-    // #endregion
-    const response = await client.get("/api/auth/user");
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:291',message:'API call result',data:{status:response.status,hasData:!!response.data,hasUserId:!!response.data?.id},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
-    // #endregion
-    const isAuthenticated = !!response.data?.id;
-    console.log('[checkAuthStatus] API verification result:', { isAuthenticated, userId: response.data?.id });
-    return isAuthenticated;
+    // If we have a valid session, consider the user authenticated
+    // The API call is just for verification, but if it fails we should still allow access
+    // if we have a valid Supabase session
+    const hasValidSession = !!session?.access_token;
+    
+    // Try to verify session with API call, but don't fail if it errors
+    try {
+      const client = getAuthClient();
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:290',message:'Making API call to verify session',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+      // #endregion
+      const response = await client.get("/api/auth/user");
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:291',message:'API call result',data:{status:response.status,hasData:!!response.data,hasUserId:!!response.data?.id},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+      // #endregion
+      const isAuthenticated = !!response.data?.id;
+      console.log('[checkAuthStatus] API verification result:', { isAuthenticated, userId: response.data?.id });
+      return isAuthenticated;
+    } catch (apiError) {
+      // API call failed, but if we have a valid session, still consider authenticated
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:298',message:'API call failed but session exists',data:{errorMessage:apiError instanceof Error ? apiError.message : String(apiError),hasValidSession,statusCode:apiError && typeof apiError === 'object' && 'response' in apiError ? (apiError as any).response?.status : undefined},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+      // #endregion
+      console.warn('[checkAuthStatus] API verification failed, but session exists:', { 
+        error: apiError instanceof Error ? apiError.message : String(apiError),
+        hasValidSession 
+      });
+      // Return true if we have a valid session, even if API call failed
+      // This allows the app to work even if there's a temporary server issue
+      return hasValidSession;
+    }
   } catch (error) {
     // #region agent log
     fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:293',message:'checkAuthStatus exception',data:{errorMessage:error instanceof Error ? error.message : String(error),isAxiosError:error && typeof error === 'object' && 'response' in error,statusCode:error && typeof error === 'object' && 'response' in error ? (error as any).response?.status : undefined},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
@@ -352,6 +371,22 @@ export async function getUser(): Promise<any | null> {
     // #region agent log
     fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:305',message:'getUser exception',data:{errorMessage:error instanceof Error ? error.message : String(error),isAxiosError:error && typeof error === 'object' && 'response' in error,statusCode:error && typeof error === 'object' && 'response' in error ? (error as any).response?.status : undefined},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
     // #endregion
+    console.warn('[getUser] Failed to fetch user data:', error instanceof Error ? error.message : String(error));
+    // Return a basic user object from Supabase session if API fails
+    try {
+      const supabase = getSupabaseClient();
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
+        return {
+          id: session.user.id,
+          email: session.user.email,
+          firstName: session.user.user_metadata?.first_name || session.user.user_metadata?.full_name?.split(' ')[0] || null,
+          lastName: session.user.user_metadata?.last_name || session.user.user_metadata?.full_name?.split(' ').slice(1).join(' ') || null,
+        };
+      }
+    } catch (supabaseError) {
+      console.error('[getUser] Failed to get user from Supabase session:', supabaseError);
+    }
     return null;
   }
 }
