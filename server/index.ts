@@ -220,7 +220,7 @@ function checkBundleAvailability(platform: string): {
         try {
           const files = fs.readdirSync(bundlePath);
           const bundleFiles = files.filter(f => 
-            f.includes('bundle') || f.endsWith('.js')
+            f.endsWith('.hbc') || f.includes('bundle') || f.endsWith('.js') || f.startsWith('index-')
           );
           if (bundleFiles.length > 0) {
             const actualPath = path.resolve(bundlePath, bundleFiles[0]);
@@ -246,7 +246,7 @@ function checkBundleAvailability(platform: string): {
   if (fs.existsSync(distBundlesDir)) {
     try {
       const bundleFiles = fs.readdirSync(distBundlesDir)
-        .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle')))
+        .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle') || f.endsWith('.hbc')))
         .sort()
         .reverse(); // Get most recent first
       if (bundleFiles.length > 0) {
@@ -575,26 +575,38 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   addLog(`[BUNDLE] Checking dist folder for ${platform} bundles...`);
   
   // Check dist/_expo/static/js/[platform]/ (standard expo export structure)
+  // Expo SDK 54+ uses Hermes bytecode (.hbc files) by default
   const expoStaticDir = path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform);
   if (fs.existsSync(expoStaticDir)) {
     try {
       const files = fs.readdirSync(expoStaticDir);
+      // Check for .hbc (Hermes bytecode), .bundle, or .js files
       const bundleFiles = files.filter(f => 
-        f.includes('bundle') || f.endsWith('.js')
+        f.endsWith('.hbc') || f.includes('bundle') || f.endsWith('.js') || f.startsWith('index-')
       ).sort();
       
       if (bundleFiles.length > 0) {
-        // Prefer index.bundle, then bundle.js, then any other bundle file
-        const preferredOrder = ['index.bundle', 'bundle.js'];
-        let selectedFile = bundleFiles.find(f => preferredOrder.includes(f));
+        // Prefer .hbc files (Hermes bytecode), then index.bundle, then bundle.js, then any other bundle file
+        let selectedFile = bundleFiles.find(f => f.endsWith('.hbc'));
+        if (!selectedFile) selectedFile = bundleFiles.find(f => f === 'index.bundle');
+        if (!selectedFile) selectedFile = bundleFiles.find(f => f === 'bundle.js');
         if (!selectedFile) selectedFile = bundleFiles[0];
         
         const bundlePath = path.resolve(expoStaticDir, selectedFile);
-        const bundle = fs.readFileSync(bundlePath, "utf-8");
-        addLog(`[BUNDLE] Found bundle in dist/_expo/static/js/${platform}/${selectedFile} (${bundle.length} bytes)`);
-        log(`[BUNDLE] Found bundle in dist/_expo/static/js/${platform}/${selectedFile}`);
-        res.setHeader("content-type", "application/javascript");
-        return res.send(bundle);
+        // For .hbc files, read as binary; for .js/.bundle, read as text
+        if (selectedFile.endsWith('.hbc')) {
+          const bundle = fs.readFileSync(bundlePath);
+          addLog(`[BUNDLE] Found Hermes bytecode bundle in dist/_expo/static/js/${platform}/${selectedFile} (${bundle.length} bytes)`);
+          log(`[BUNDLE] Found Hermes bytecode bundle in dist/_expo/static/js/${platform}/${selectedFile}`);
+          res.setHeader("content-type", "application/octet-stream");
+          return res.send(bundle);
+        } else {
+          const bundle = fs.readFileSync(bundlePath, "utf-8");
+          addLog(`[BUNDLE] Found bundle in dist/_expo/static/js/${platform}/${selectedFile} (${bundle.length} bytes)`);
+          log(`[BUNDLE] Found bundle in dist/_expo/static/js/${platform}/${selectedFile}`);
+          res.setHeader("content-type", "application/javascript");
+          return res.send(bundle);
+        }
       }
     } catch (error) {
       addLog(`[BUNDLE] Error reading dist/_expo/static/js/${platform}: ${error instanceof Error ? error.message : String(error)}`);
@@ -606,17 +618,26 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   if (fs.existsSync(distBundlesDir)) {
     try {
       const files = fs.readdirSync(distBundlesDir)
-        .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle')))
+        .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle') || f.endsWith('.hbc')))
         .sort()
         .reverse(); // Get most recent first
       
       if (files.length > 0) {
         const bundlePath = path.resolve(distBundlesDir, files[0]);
-        const bundle = fs.readFileSync(bundlePath, "utf-8");
-        addLog(`[BUNDLE] Found bundle in dist/bundles/${files[0]} (${bundle.length} bytes)`);
-        log(`[BUNDLE] Found bundle in dist/bundles/${files[0]}`);
-        res.setHeader("content-type", "application/javascript");
-        return res.send(bundle);
+        // For .hbc files, read as binary; for .js/.bundle, read as text
+        if (files[0].endsWith('.hbc')) {
+          const bundle = fs.readFileSync(bundlePath);
+          addLog(`[BUNDLE] Found Hermes bytecode bundle in dist/bundles/${files[0]} (${bundle.length} bytes)`);
+          log(`[BUNDLE] Found Hermes bytecode bundle in dist/bundles/${files[0]}`);
+          res.setHeader("content-type", "application/octet-stream");
+          return res.send(bundle);
+        } else {
+          const bundle = fs.readFileSync(bundlePath, "utf-8");
+          addLog(`[BUNDLE] Found bundle in dist/bundles/${files[0]} (${bundle.length} bytes)`);
+          log(`[BUNDLE] Found bundle in dist/bundles/${files[0]}`);
+          res.setHeader("content-type", "application/javascript");
+          return res.send(bundle);
+        }
       }
     } catch (error) {
       addLog(`[BUNDLE] Error reading dist/bundles: ${error instanceof Error ? error.message : String(error)}`);
