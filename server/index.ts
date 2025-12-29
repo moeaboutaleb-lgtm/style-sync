@@ -315,24 +315,22 @@ async function serveBundle(platform: string, req: Request, res: Response) {
     }
   }
 
-  // If no static bundle, log detailed error
+  // If no static bundle, return 404
+  // Expo Go will show an error screen instead of crashing
   log(`ERROR: No bundle found for ${platform}`);
   log(`  - Metro URL checked: ${metroUrl}`);
   log(`  - Static bundle path checked: ${staticBundlePath}`);
   log(`  - Static build dir checked: ${staticBuildDir}`);
+  log(`[BUNDLE] Returning 404 - bundle not available`);
   
-  // Return a minimal valid React Native bundle format
-  // Expo Go requires a specific bundle format - this is the absolute minimum
-  res.status(200);
-  res.setHeader("content-type", "application/javascript");
-  res.setHeader("Cache-Control", "no-cache");
-  
-  // Minimal valid React Native bundle that registers an empty app
-  // This prevents Expo Go from crashing
-  const errorBundle = `__d(function(g,r,i,a,m,e,d){'use strict';var t=r(d[0]);t.registerRootComponent(function(){return t.createElement(t.Text,null,'Bundle not found. Please build static bundles.')})},0,[require('react'),require('react-native'),require('expo')]);`;
-  
-  log(`[BUNDLE] Returning minimal error bundle for ${platform}`);
-  return res.send(errorBundle);
+  res.status(404);
+  res.setHeader("content-type", "application/json");
+  return res.json({
+    error: "Bundle not found",
+    message: "Static bundles not built. Metro bundling failed. Please check Metro logs.",
+    platform,
+    help: "Run: npm run expo:static:build (check for Metro errors)"
+  });
 }
 
 function configureExpoAndLanding(app: express.Application) {

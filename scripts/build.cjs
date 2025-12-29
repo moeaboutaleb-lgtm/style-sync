@@ -202,6 +202,8 @@ async function downloadFile(url, outputPath) {
 }
 
 async function downloadBundle(platform, timestamp) {
+  // Metro serves bundles based on package.json "main" field
+  // Since main is "client/index.js", Metro serves at /client/index.bundle
   const url = new URL("http://localhost:8081/client/index.bundle");
   url.searchParams.set("platform", platform);
   url.searchParams.set("dev", "false");
