@@ -321,26 +321,17 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   log(`  - Static bundle path checked: ${staticBundlePath}`);
   log(`  - Static build dir checked: ${staticBuildDir}`);
   
-  // Return a minimal valid JavaScript that won't crash Expo Go
-  // This is a fallback when no bundle is available
+  // Return a minimal valid React Native bundle format
+  // Expo Go requires a specific bundle format - this is the absolute minimum
   res.status(200);
   res.setHeader("content-type", "application/javascript");
   res.setHeader("Cache-Control", "no-cache");
   
-  // Return a simple error message as plain JavaScript
-  // This prevents Expo Go from crashing due to syntax errors
-  const errorBundle = `(function() {
-  'use strict';
-  console.error('[Expo] Bundle not found for platform: ${platform}');
-  console.error('[Expo] Please build static bundles using: npm run expo:static:build');
-  console.error('[Expo] Domain: ${baseUrl}');
+  // Minimal valid React Native bundle that registers an empty app
+  // This prevents Expo Go from crashing
+  const errorBundle = `__d(function(g,r,i,a,m,e,d){'use strict';var t=r(d[0]);t.registerRootComponent(function(){return t.createElement(t.Text,null,'Bundle not found. Please build static bundles.')})},0,[require('react'),require('react-native'),require('expo')]);`;
   
-  // Return a minimal module that won't crash
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {};
-  }
-})();`;
-  
+  log(`[BUNDLE] Returning minimal error bundle for ${platform}`);
   return res.send(errorBundle);
 }
 
@@ -390,33 +381,45 @@ function configureExpoAndLanding(app: express.Application) {
     return res.json({ error: "Invalid platform", platform });
   });
 
+  // Handle /manifest route explicitly (for direct browser access or Expo Go)
+  app.get("/manifest", (req: Request, res: Response) => {
+    const platform = req.header("expo-platform") || req.query.platform as string || "ios";
+    log(`[MANIFEST] /manifest request: platform=${platform}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`);
+    
+    if (platform === "ios" || platform === "android") {
+      log(`[MANIFEST] Serving manifest for ${platform}`);
+      return serveExpoManifest(platform, req, res);
+    }
+    
+    // Default to iOS if no platform specified
+    log(`[MANIFEST] No platform specified, defaulting to ios`);
+    return serveExpoManifest("ios", req, res);
+  });
+
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith("/api")) {
       return next();
     }
 
-    if (req.path !== "/" && req.path !== "/manifest") {
+    if (req.path !== "/") {
       return next();
     }
 
     const platform = req.header("expo-platform");
-    log(`[MANIFEST] Request: path=${req.path}, platform=${platform}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`);
+    log(`[MANIFEST] / request: path=${req.path}, platform=${platform}, headers=${JSON.stringify({ 'expo-platform': req.header('expo-platform'), 'user-agent': req.header('user-agent') })}`);
     
     if (platform && (platform === "ios" || platform === "android")) {
-      log(`[MANIFEST] Serving manifest for ${platform}`);
+      log(`[MANIFEST] Serving manifest for ${platform} from /`);
       return serveExpoManifest(platform, req, res);
     }
 
-    if (req.path === "/") {
-      return serveLandingPage({
-        req,
-        res,
-        landingPageTemplate,
-        appName,
-      });
-    }
-
-    next();
+    // Serve landing page for browser access
+    return serveLandingPage({
+      req,
+      res,
+      landingPageTemplate,
+      appName,
+    });
   });
 
   app.use("/assets", express.static(path.resolve(process.cwd(), "assets")));
