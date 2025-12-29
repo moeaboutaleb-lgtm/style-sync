@@ -117,14 +117,12 @@ Blend athletic staples with street-ready pieces. Comfort is king.`,
     avoid: "Avoid stiff formal pieces that restrict movement."
   },
   "Minimal": {
-    brief: `Effortlessly on-trend without announcing it. The person who's always ahead but never loud.
-Quiet luxury with a modern edge - current silhouettes in refined, muted tones.
+    brief: `Comfort-first luxury that looks effortlessly expensive. The stylishness comes from perfect coordination - colors and pieces that match together harmoniously, creating a cohesive, minimal aesthetic.
 
-Know what's trending, wear it subtly. Premium fabrics that move beautifully.
-Soft structure, never stiff. Relaxed but intentional.
-The pieces fashion people notice - that nobody else realizes cost thought.
-Cool through restraint, not through hiding.`,
-    avoid: "Avoid anything loud, branded, or trying too hard."
+Premium basics where each piece complements the others in color, texture, and proportion. The whole outfit looks stylish because of this perfect matching - not because of individual statement pieces. Quality materials that feel expensive. Rich, muted neutrals that coordinate seamlessly.
+
+The philosophy: Comfortable pieces that look curated and expensive without trying. The magic is in the coordination - colors that flow together, pieces that feel like they were made to be worn together.`,
+    avoid: "Avoid formal pieces, loud patterns, obvious branding, stiff fabrics, uncomfortable pieces, or anything that prioritizes form over comfort. Avoid pieces that clash or don't coordinate - everything should work together harmoniously."
   },
   "Casual": {
     brief: `Effortless everyday style. Weekend-ready, approachable, comfortable without being sloppy.
