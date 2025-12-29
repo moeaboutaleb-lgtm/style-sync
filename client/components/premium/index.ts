@@ -3,4 +3,5 @@ export { GlassmorphicCard } from './GlassmorphicCard';
 export { FloatingInput } from './FloatingInput';
 export { PremiumButton } from './PremiumButton';
 export { BreathingGradient } from './BreathingGradient';
-
+export { MinimalistInput } from './MinimalistInput';
+export { EditorialButton } from './EditorialButton';
