@@ -1059,20 +1059,53 @@ REQUIREMENTS:
 
   // Remove background from image using Python rembg library
   app.post("/api/remove-background", isAuthenticated, async (req: any, res) => {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1061',message:'remove-background: Entry',data:{hasImage:!!req.body?.image,imageLength:req.body?.image?.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'1'})}).catch(()=>{});
+    // #endregion
     try {
       console.log("Received background removal request");
       const { image } = removeBackgroundSchema.parse(req.body);
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1067',message:'remove-background: Schema validated',data:{imageLength:image.length,imagePrefix:image.substring(0,30)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'4'})}).catch(()=>{});
+      // #endregion
       
       console.log("Starting background removal with rembg...");
       
       // Extract base64 data (remove data:image/...;base64, prefix)
       const base64Data = image.replace(/^data:image\/\w+;base64,/, '');
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1071',message:'remove-background: Base64 extracted',data:{base64Length:base64Data.length,originalLength:image.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'4'})}).catch(()=>{});
+      // #endregion
       
       // Spawn Python process to remove background
       const { spawn } = await import('child_process');
-      const python = spawn('python3', ['server/remove_bg.py'], {
+      const { cwd } = await import('process');
+      const { access } = await import('fs/promises');
+      const { join } = await import('path');
+      const currentDir = cwd();
+      const scriptPath = join(currentDir, 'server', 'remove_bg.py');
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1076',message:'remove-background: Before spawn',data:{currentDir,scriptPath,command:'python3'},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'2'})}).catch(()=>{});
+      // #endregion
+      // Check if script file exists
+      try {
+        await access(scriptPath);
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1082',message:'remove-background: Script file exists',data:{scriptPath},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'2'})}).catch(()=>{});
+        // #endregion
+      } catch (error) {
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1086',message:'remove-background: Script file NOT found',data:{scriptPath,errorMessage:error instanceof Error?error.message:String(error)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'2'})}).catch(()=>{});
+        // #endregion
+        throw new Error(`Python script not found at ${scriptPath}`);
+      }
+      const python = spawn('python3', [scriptPath], {
         timeout: 45000, // 45 second timeout
+        cwd: currentDir,
       });
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1080',message:'remove-background: Process spawned',data:{pid:python.pid,spawned:true},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'5'})}).catch(()=>{});
+      // #endregion
       
       let outputData = '';
       let errorData = '';
@@ -1082,21 +1115,33 @@ REQUIREMENTS:
       const processPromise = new Promise<string>((resolve, reject) => {
         // Timeout handler - kill process if it takes too long
         timeoutHandle = setTimeout(() => {
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1087',message:'remove-background: Timeout triggered',data:{timeout:45000},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'6'})}).catch(()=>{});
+          // #endregion
           python.kill('SIGTERM');
           reject(new Error('Background removal timed out after 45 seconds'));
         }, 45000);
         
         python.stdout.on('data', (data) => {
           outputData += data.toString();
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1093',message:'remove-background: stdout data',data:{dataLength:data.toString().length,outputDataLength:outputData.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'7'})}).catch(()=>{});
+          // #endregion
         });
         
         python.stderr.on('data', (data) => {
           errorData += data.toString();
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1098',message:'remove-background: stderr data',data:{stderrData:data.toString(),errorDataLength:errorData.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'3'})}).catch(()=>{});
+          // #endregion
           console.error('Python stderr:', data.toString());
         });
         
         python.on('close', (code) => {
           clearTimeout(timeoutHandle);
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1105',message:'remove-background: Process closed',data:{exitCode:code,outputDataLength:outputData.length,errorDataLength:errorData.length,hasOutput:!!outputData.trim()},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'7'})}).catch(()=>{});
+          // #endregion
           if (code !== 0) {
             console.error("Python process exited with code:", code);
             console.error("Python stderr:", errorData);
@@ -1112,6 +1157,9 @@ REQUIREMENTS:
         
         python.on('error', (error) => {
           clearTimeout(timeoutHandle);
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1118',message:'remove-background: Process error event',data:{errorMessage:error.message,errorName:error.name,errorCode:(error as any).code},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'5'})}).catch(()=>{});
+          // #endregion
           console.error("Python process error:", error);
           reject(error);
         });
@@ -1120,9 +1168,15 @@ REQUIREMENTS:
       // Send base64 data to Python script via stdin
       python.stdin.write(base64Data);
       python.stdin.end();
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1126',message:'remove-background: Data sent to stdin',data:{base64Length:base64Data.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'4'})}).catch(()=>{});
+      // #endregion
       
       // Wait for result
       const resultBase64 = await processPromise;
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1131',message:'remove-background: Process completed successfully',data:{resultLength:resultBase64.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'7'})}).catch(()=>{});
+      // #endregion
       
       // Return image with transparent background as PNG
       const processedImage = `data:image/png;base64,${resultBase64}`;
@@ -1130,6 +1184,9 @@ REQUIREMENTS:
       res.json({ image: processedImage });
       
     } catch (error) {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:1140',message:'remove-background: Error caught',data:{errorMessage:error instanceof Error?error.message:String(error),errorName:error instanceof Error?error.name:'Unknown',isZodError:error instanceof z.ZodError},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'ALL'})}).catch(()=>{});
+      // #endregion
       if (error instanceof z.ZodError) {
         const validationError = fromZodError(error);
         return res.status(422).json({ error: validationError.message });
