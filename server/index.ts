@@ -116,7 +116,8 @@ function getAppName(): string {
   }
 }
 
-function serveExpoManifest(platform: string, res: Response) {
+function serveExpoManifest(platform: string, req: Request, res: Response) {
+  // First, try to serve static build manifest if it exists
   const manifestPath = path.resolve(
     process.cwd(),
     "static-build",
@@ -124,18 +125,80 @@ function serveExpoManifest(platform: string, res: Response) {
     "manifest.json",
   );
 
-  if (!fs.existsSync(manifestPath)) {
-    return res
-      .status(404)
-      .json({ error: `Manifest not found for platform: ${platform}` });
+  if (fs.existsSync(manifestPath)) {
+    res.setHeader("expo-protocol-version", "1");
+    res.setHeader("expo-sfv-version", "0");
+    res.setHeader("content-type", "application/json");
+    const manifest = fs.readFileSync(manifestPath, "utf-8");
+    return res.send(manifest);
   }
 
-  res.setHeader("expo-protocol-version", "1");
-  res.setHeader("expo-sfv-version", "0");
-  res.setHeader("content-type", "application/json");
+  // If no static build, generate development manifest
+  try {
+    const appJsonPath = path.resolve(process.cwd(), "app.json");
+    const appJsonContent = fs.readFileSync(appJsonPath, "utf-8");
+    const appJson = JSON.parse(appJsonContent);
 
-  const manifest = fs.readFileSync(manifestPath, "utf-8");
-  res.send(manifest);
+    const forwardedProto = req.header("x-forwarded-proto");
+    const protocol = forwardedProto || req.protocol || "https";
+    const forwardedHost = req.header("x-forwarded-host");
+    const host = forwardedHost || req.get("host");
+    const baseUrl = `${protocol}://${host}`;
+
+    // Get splash screen config
+    const splashPlugin = appJson.expo?.plugins?.find((p: any) => 
+      Array.isArray(p) && p[0] === "expo-splash-screen"
+    );
+    const splashConfig = splashPlugin?.[1] || {};
+
+    // Generate development manifest compatible with Expo Go
+    const manifest = {
+      id: `@${appJson.expo?.slug || "stylesync"}/${appJson.expo?.slug || "stylesync"}`,
+      name: appJson.expo?.name || "Style Sync",
+      slug: appJson.expo?.slug || "stylesync",
+      version: appJson.expo?.version || "1.0.0",
+      orientation: appJson.expo?.orientation || "portrait",
+      icon: appJson.expo?.icon || "./assets/images/icon.png",
+      scheme: appJson.expo?.scheme || "stylesync",
+      userInterfaceStyle: appJson.expo?.userInterfaceStyle || "dark",
+      splash: {
+        image: splashConfig.image || appJson.expo?.icon || "./assets/images/icon.png",
+        resizeMode: splashConfig.resizeMode || "contain",
+        backgroundColor: splashConfig.backgroundColor || "#000000",
+      },
+      ios: {
+        ...appJson.expo?.ios,
+        bundleIdentifier: appJson.expo?.ios?.bundleIdentifier || "com.stylesync.app",
+      },
+      android: {
+        ...appJson.expo?.android,
+        package: appJson.expo?.android?.package || "com.stylesync.app",
+      },
+      web: appJson.expo?.web || {},
+      extra: {
+        ...appJson.expo?.extra,
+        eas: {
+          projectId: appJson.expo?.extra?.eas?.projectId,
+        },
+      },
+      runtimeVersion: {
+        policy: "sdkVersion",
+      },
+      // Note: For Expo Go to work, you need Metro bundler running
+      // or pre-built static bundles. This manifest allows Expo Go to connect,
+      // but bundles must be served separately.
+    };
+
+    res.setHeader("expo-protocol-version", "1");
+    res.setHeader("expo-sfv-version", "0");
+    res.setHeader("content-type", "application/json");
+    res.send(JSON.stringify(manifest, null, 2));
+  } catch (error) {
+    log("Error generating manifest:", error);
+    return res
+      .status(500)
+      .json({ error: `Failed to generate manifest: ${error}` });
+  }
 }
 
 function serveLandingPage({
@@ -191,7 +254,7 @@ function configureExpoAndLanding(app: express.Application) {
 
     const platform = req.header("expo-platform");
     if (platform && (platform === "ios" || platform === "android")) {
-      return serveExpoManifest(platform, res);
+      return serveExpoManifest(platform, req, res);
     }
 
     if (req.path === "/") {
