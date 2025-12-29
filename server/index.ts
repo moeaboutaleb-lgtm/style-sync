@@ -116,7 +116,7 @@ function getAppName(): string {
   }
 }
 
-function serveExpoManifest(platform: string, res: Response) {
+function serveExpoManifest(platform: string, req: Request, res: Response) {
   const manifestPath = path.resolve(
     process.cwd(),
     "static-build",
@@ -134,8 +134,48 @@ function serveExpoManifest(platform: string, res: Response) {
   res.setHeader("expo-sfv-version", "0");
   res.setHeader("content-type", "application/json");
 
-  const manifest = fs.readFileSync(manifestPath, "utf-8");
-  res.send(manifest);
+  // Read and parse manifest
+  const manifestContent = fs.readFileSync(manifestPath, "utf-8");
+  const manifest = JSON.parse(manifestContent);
+
+  // Get the actual domain from the request
+  // Railway uses X-Forwarded-Proto and X-Forwarded-Host headers
+  const protocol = req.get("x-forwarded-proto") || req.protocol || "https";
+  const host = req.get("x-forwarded-host") || req.get("host") || req.hostname || "localhost";
+  const baseUrl = `${protocol}://${host}`;
+
+  // Replace URLs in manifest with actual domain
+  if (manifest.launchAsset?.url) {
+    // Extract the path from the existing URL and rebuild with actual domain
+    const urlMatch = manifest.launchAsset.url.match(/\/(\d+-\d+)\/_expo\/static\/js\/(ios|android)\/bundle\.js/);
+    if (urlMatch) {
+      const [, timestamp, platform] = urlMatch;
+      manifest.launchAsset.url = `${baseUrl}/${timestamp}/_expo/static/js/${platform}/bundle.js`;
+    } else {
+      // Fallback: replace localhost or any domain with actual domain
+      manifest.launchAsset.url = manifest.launchAsset.url.replace(/https?:\/\/[^\/]+/, baseUrl);
+    }
+  }
+
+  // Update hostUri and debuggerHost
+  if (manifest.extra?.expoClient?.hostUri) {
+    manifest.extra.expoClient.hostUri = host + "/" + platform;
+  }
+  if (manifest.extra?.expoGo?.debuggerHost) {
+    manifest.extra.expoGo.debuggerHost = host + "/" + platform;
+  }
+
+  // Update asset URLs
+  if (manifest.assets && Array.isArray(manifest.assets)) {
+    manifest.assets.forEach((asset: any) => {
+      if (asset.url) {
+        // Replace domain in asset URLs
+        asset.url = asset.url.replace(/https?:\/\/[^\/]+/, baseUrl);
+      }
+    });
+  }
+
+  res.send(JSON.stringify(manifest));
 }
 
 function serveLandingPage({
@@ -191,7 +231,7 @@ function configureExpoAndLanding(app: express.Application) {
 
     const platform = req.header("expo-platform");
     if (platform && (platform === "ios" || platform === "android")) {
-      return serveExpoManifest(platform, res);
+      return serveExpoManifest(platform, req, res);
     }
 
     if (req.path === "/") {
