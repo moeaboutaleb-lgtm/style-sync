@@ -1,8 +1,8 @@
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView, Alert, Switch } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { useEffect, useState } from "react";
-import { useNavigation, CommonActions } from "@react-navigation/native";
+import { useCallback, useState } from "react";
+import { useNavigation, CommonActions, useFocusEffect } from "@react-navigation/native";
 import { checkAuthStatus, logout, getUser } from "../lib/authClient";
 import { Ionicons } from "@expo/vector-icons";
 import { RADIUS } from "../theme";
@@ -16,9 +16,11 @@ export default function ProfileScreen() {
   const [user, setUser] = useState<any>(null);
   const { themeName, setThemeName, fullTheme, isDark, theme } = useTheme();
 
-  useEffect(() => {
-    checkAuth();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      checkAuth();
+    }, [])
+  );
 
   const checkAuth = async () => {
     setIsLoading(true);

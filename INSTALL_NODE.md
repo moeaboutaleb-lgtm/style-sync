@@ -82,3 +82,4 @@ These should show paths like:
 - `/opt/homebrew/bin/node` (Homebrew on Apple Silicon)
 - `/usr/bin/node` (System installation)
 
+
