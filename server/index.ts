@@ -117,7 +117,41 @@ function getAppName(): string {
 }
 
 function serveExpoManifest(platform: string, req: Request, res: Response) {
-  // First, try to serve static build manifest if it exists
+  // First, try to serve from Expo export dist folder (npx expo export)
+  const expoExportManifest = path.resolve(
+    process.cwd(),
+    "dist",
+    "_expo",
+    "static",
+    "js",
+    platform,
+    "index.bundle"
+  );
+  
+  // Check if dist folder exists (from expo export)
+  const distManifestPath = path.resolve(process.cwd(), "dist", "bundles", `${platform}-*.json`);
+  const distManifestGlob = path.resolve(process.cwd(), "dist", "bundles", `${platform}-*.json`);
+  
+  // Try to find manifest in dist folder
+  const distBundlesDir = path.resolve(process.cwd(), "dist", "bundles");
+  if (fs.existsSync(distBundlesDir)) {
+    const manifestFiles = fs.readdirSync(distBundlesDir)
+      .filter(f => f.startsWith(`${platform}-`) && f.endsWith('.json'))
+      .sort()
+      .reverse();
+    
+    if (manifestFiles.length > 0) {
+      const manifestPath = path.resolve(distBundlesDir, manifestFiles[0]);
+      log(`[MANIFEST] Found manifest in dist folder: ${manifestFiles[0]}`);
+      res.setHeader("expo-protocol-version", "1");
+      res.setHeader("expo-sfv-version", "0");
+      res.setHeader("content-type", "application/json");
+      const manifest = fs.readFileSync(manifestPath, "utf-8");
+      return res.send(manifest);
+    }
+  }
+
+  // Try to serve static build manifest if it exists (from custom build script)
   const manifestPath = path.resolve(
     process.cwd(),
     "static-build",
@@ -126,6 +160,7 @@ function serveExpoManifest(platform: string, req: Request, res: Response) {
   );
 
   if (fs.existsSync(manifestPath)) {
+    log(`[MANIFEST] Found manifest in static-build folder`);
     res.setHeader("expo-protocol-version", "1");
     res.setHeader("expo-sfv-version", "0");
     res.setHeader("content-type", "application/json");
@@ -274,7 +309,41 @@ async function serveBundle(platform: string, req: Request, res: Response) {
     log(`Metro not available at ${metroUrl} (${error instanceof Error ? error.message : String(error)}), trying static bundles...`);
   }
 
-  // Try to serve static bundle if it exists
+  // Try to serve from Expo export dist folder first (npx expo export)
+  // Expo export creates bundles in dist/_expo/static/js/[platform]/
+  const expoExportBundlePaths = [
+    path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform, "index.bundle"),
+    path.resolve(process.cwd(), "dist", "_expo", "static", "js", platform, "bundle.js"),
+    path.resolve(process.cwd(), "dist", "bundles", `${platform}-*.js`),
+  ];
+  
+  for (const bundlePath of expoExportBundlePaths) {
+    // Handle glob patterns
+    if (bundlePath.includes('*')) {
+      const dir = path.dirname(bundlePath);
+      const pattern = path.basename(bundlePath);
+      if (fs.existsSync(dir)) {
+        const files = fs.readdirSync(dir)
+          .filter(f => f.startsWith(`${platform}-`) && (f.endsWith('.js') || f.endsWith('.bundle')))
+          .sort()
+          .reverse();
+        if (files.length > 0) {
+          const actualPath = path.resolve(dir, files[0]);
+          log(`[BUNDLE] Found bundle in dist folder: ${files[0]}`);
+          res.setHeader("content-type", "application/javascript");
+          const bundle = fs.readFileSync(actualPath, "utf-8");
+          return res.send(bundle);
+        }
+      }
+    } else if (fs.existsSync(bundlePath)) {
+      log(`[BUNDLE] Found bundle in dist folder for ${platform}`);
+      res.setHeader("content-type", "application/javascript");
+      const bundle = fs.readFileSync(bundlePath, "utf-8");
+      return res.send(bundle);
+    }
+  }
+
+  // Try to serve static bundle if it exists (from custom build script)
   const staticBundlePath = path.resolve(
     process.cwd(),
     "static-build",
@@ -283,6 +352,7 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   );
 
   if (fs.existsSync(staticBundlePath)) {
+    log(`[BUNDLE] Found bundle in static-build for ${platform}`);
     res.setHeader("content-type", "application/javascript");
     const bundle = fs.readFileSync(staticBundlePath, "utf-8");
     return res.send(bundle);
@@ -308,6 +378,7 @@ async function serveBundle(platform: string, req: Request, res: Response) {
         "bundle.js",
       );
       if (fs.existsSync(bundlePath)) {
+        log(`[BUNDLE] Found bundle in static-build/${dir} for ${platform}`);
         res.setHeader("content-type", "application/javascript");
         const bundle = fs.readFileSync(bundlePath, "utf-8");
         return res.send(bundle);
@@ -315,22 +386,25 @@ async function serveBundle(platform: string, req: Request, res: Response) {
     }
   }
 
-  // If no static bundle, return 404
-  // Expo Go will show an error screen instead of crashing
+  // If no static bundle, return a minimal valid React Native bundle
+  // CRITICAL: Expo Go crashes if it receives JSON or invalid JS
+  // We MUST return valid JavaScript that registers a component
   log(`ERROR: No bundle found for ${platform}`);
   log(`  - Metro URL checked: ${metroUrl}`);
   log(`  - Static bundle path checked: ${staticBundlePath}`);
   log(`  - Static build dir checked: ${staticBuildDir}`);
-  log(`[BUNDLE] Returning 404 - bundle not available`);
+  log(`  - Dist folder checked: ${path.resolve(process.cwd(), "dist")}`);
+  log(`[BUNDLE] Returning minimal valid bundle to prevent Expo Go crash`);
   
-  res.status(404);
-  res.setHeader("content-type", "application/json");
-  return res.json({
-    error: "Bundle not found",
-    message: "Static bundles not built. Metro bundling failed. Please check Metro logs.",
-    platform,
-    help: "Run: npm run expo:static:build (check for Metro errors)"
-  });
+  res.status(200);
+  res.setHeader("content-type", "application/javascript");
+  res.setHeader("Cache-Control", "no-cache");
+  
+  // Minimal valid React Native bundle that shows an error message
+  // This format is compatible with Expo Go and prevents crashes
+  const errorBundle = `__d(function(g,r,i,a,m,e,d){'use strict';var React=r(d[0]);var RN=r(d[1]);var Expo=r(d[2]);Expo.registerRootComponent(function(){return React.createElement(RN.View,{style:{flex:1,justifyContent:'center',alignItems:'center',backgroundColor:'#000'}},React.createElement(RN.Text,{style:{color:'#fff',fontSize:16,textAlign:'center',padding:20}},'Bundle not found. Run: npx expo export'))})},0,[require('react'),require('react-native'),require('expo')]);`;
+  
+  return res.send(errorBundle);
 }
 
 function configureExpoAndLanding(app: express.Application) {
