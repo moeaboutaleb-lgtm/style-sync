@@ -186,9 +186,17 @@ export async function signIn(email: string, password: string): Promise<{ success
 
     // Reset auth client to pick up new session
     authClient = null;
+    
+    // Ensure session is persisted by waiting a moment
+    // Supabase should persist automatically, but we'll wait to be sure
+    await new Promise(resolve => setTimeout(resolve, 100));
+    
+    // Verify session is available
+    const { data: { session: verifySession } } = await supabase.auth.getSession();
+    console.log('[signIn] Session verification after login:', { hasSession: !!verifySession, hasToken: !!verifySession?.access_token });
 
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:167',message:'signIn success',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:167',message:'signIn success',data:{hasSession:!!verifySession},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
     // #endregion
     return { success: true };
   } catch (error) {
@@ -277,19 +285,51 @@ export async function logout(): Promise<void> {
  * Check if user is authenticated
  */
 export async function checkAuthStatus(): Promise<boolean> {
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:279',message:'checkAuthStatus entry',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+  // #endregion
   try {
     const supabase = getSupabaseClient();
-    const { data: { session }, error } = await supabase.auth.getSession();
+    // Try to get session, with a small retry if needed
+    let { data: { session }, error } = await supabase.auth.getSession();
+    
+    // If no session, wait a bit and try once more (for timing issues after login)
+    if (!session && !error) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const retryResult = await supabase.auth.getSession();
+      session = retryResult.data.session;
+      error = retryResult.error;
+    }
+    
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:282',message:'Supabase session check',data:{hasError:!!error,errorMessage:error?.message,hasSession:!!session,hasAccessToken:!!session?.access_token},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+    // #endregion
     
     if (error || !session) {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:285',message:'No session found, returning false',data:{hasError:!!error,hasSession:!!session},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+      // #endregion
+      console.log('[checkAuthStatus] No session found:', { error: error?.message, hasSession: !!session });
       return false;
     }
 
     // Verify session is still valid by making a test API call
     const client = getAuthClient();
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:290',message:'Making API call to verify session',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+    // #endregion
     const response = await client.get("/api/auth/user");
-    return !!response.data?.id;
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:291',message:'API call result',data:{status:response.status,hasData:!!response.data,hasUserId:!!response.data?.id},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+    // #endregion
+    const isAuthenticated = !!response.data?.id;
+    console.log('[checkAuthStatus] API verification result:', { isAuthenticated, userId: response.data?.id });
+    return isAuthenticated;
   } catch (error) {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:293',message:'checkAuthStatus exception',data:{errorMessage:error instanceof Error ? error.message : String(error),isAxiosError:error && typeof error === 'object' && 'response' in error,statusCode:error && typeof error === 'object' && 'response' in error ? (error as any).response?.status : undefined},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+    // #endregion
+    console.error('[checkAuthStatus] Error:', error);
     return false;
   }
 }
@@ -298,11 +338,20 @@ export async function checkAuthStatus(): Promise<boolean> {
  * Get current user
  */
 export async function getUser(): Promise<any | null> {
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:300',message:'getUser entry',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+  // #endregion
   try {
     const client = getAuthClient();
     const response = await client.get("/api/auth/user");
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:303',message:'getUser API call result',data:{status:response.status,hasData:!!response.data,userId:response.data?.id},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+    // #endregion
     return response.data;
-  } catch {
+  } catch (error) {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'authClient.ts:305',message:'getUser exception',data:{errorMessage:error instanceof Error ? error.message : String(error),isAxiosError:error && typeof error === 'object' && 'response' in error,statusCode:error && typeof error === 'object' && 'response' in error ? (error as any).response?.status : undefined},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+    // #endregion
     return null;
   }
 }
