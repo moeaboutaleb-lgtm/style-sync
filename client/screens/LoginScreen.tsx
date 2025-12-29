@@ -55,52 +55,30 @@ export default function LoginScreen() {
   const cardShadow = isDark ? {} : fullTheme.shadows.md;
 
   const handleAuth = async () => {
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:57',message:'handleAuth entry',data:{isSignUp,emailLength:email.length,passwordLength:password.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
-    // #endregion
     // Validate inputs
     if (!email.trim()) {
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:61',message:'Validation failed - no email',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
       Alert.alert("Error", "Please enter your email address.");
       return;
     }
     if (!password.trim()) {
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:65',message:'Validation failed - no password',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
       Alert.alert("Error", "Please enter your password.");
       return;
     }
     if (password.length < 6) {
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:69',message:'Validation failed - password too short',data:{passwordLength:password.length},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
       Alert.alert("Error", "Password must be at least 6 characters long.");
       return;
     }
 
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
     setIsLoading(true);
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:75',message:'Before auth API call',data:{isSignUp,email:email.trim().substring(0,20)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-    // #endregion
     try {
       const result = isSignUp
         ? await signUp(email.trim(), password)
         : await signIn(email.trim(), password);
 
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:79',message:'Auth API result received',data:{success:result.success,hasError:!!result.error,errorMessage:result.error},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-      // #endregion
-
       if (result.success) {
         triggerNotification(Haptics.NotificationFeedbackType.Success);
         if (isSignUp) {
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:86',message:'Sign up success',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-          // #endregion
           Alert.alert(
             "Account Created",
             "Your account has been created successfully!",
@@ -112,14 +90,8 @@ export default function LoginScreen() {
             ]
           );
         } else {
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:95',message:'Sign in success - waiting for session to persist',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-          // #endregion
           // Small delay to ensure session is persisted to SecureStore
           await new Promise(resolve => setTimeout(resolve, 200));
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:100',message:'Sign in success - navigating',data:{},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-          // #endregion
           navigation.dispatch(
             CommonActions.reset({
               index: 0,
@@ -128,9 +100,6 @@ export default function LoginScreen() {
           );
         }
       } else {
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:105',message:'Auth failed',data:{error:result.error},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
-        // #endregion
         triggerNotification(Haptics.NotificationFeedbackType.Error);
         Alert.alert(
           isSignUp ? "Sign Up Failed" : "Login Failed",
@@ -138,9 +107,6 @@ export default function LoginScreen() {
         );
       }
     } catch (error) {
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'LoginScreen.tsx:113',message:'Auth exception',data:{errorMessage:error instanceof Error ? error.message : String(error)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
-      // #endregion
       console.error("Auth error:", error);
       triggerNotification(Haptics.NotificationFeedbackType.Error);
       Alert.alert("Error", "An unexpected error occurred. Please try again.");
