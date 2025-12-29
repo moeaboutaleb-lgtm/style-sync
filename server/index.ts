@@ -671,10 +671,7 @@ async function serveBundle(platform: string, req: Request, res: Response) {
   // If no static bundle, return a minimal valid React Native bundle
   // CRITICAL: Expo Go crashes if it receives JSON or invalid JS
   // We MUST return valid JavaScript that registers a component
-  const distDir = path.resolve(process.cwd(), "dist");
-  const expoStaticDir = path.resolve(distDir, "_expo", "static", "js", platform);
-  const distBundlesDir = path.resolve(distDir, "bundles");
-  
+  // Note: expoStaticDir and distBundlesDir are already declared above
   const errorMsg = `ERROR: No bundle found for ${platform}`;
   addLog(errorMsg);
   addLog(`  - Metro URL checked: ${metroUrl}`);
