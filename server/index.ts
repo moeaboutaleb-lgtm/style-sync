@@ -7,6 +7,9 @@ import { registerRoutes } from "./routes";
 import { setupAuth } from "./supabaseAuth";
 import * as fs from "fs";
 import * as path from "path";
+import cron from "node-cron";
+import { generateSingleCohort, WEATHER_TYPES, OCCASIONS, type Occasion, type WeatherType } from "./inspirationService";
+import { storage } from "./storage";
 
 const app = express();
 const log = console.log;
@@ -281,6 +284,226 @@ function setupErrorHandler(app: express.Application) {
   const server = await registerRoutes(app);
 
   setupErrorHandler(app);
+
+  // ==========================================
+  // Scheduled Daily Inspiration Generation
+  // ==========================================
+  const GENDERS = ["male", "female"] as const;
+  
+  // Function to generate all inspirations
+  async function generateAllInspirations(reason: string = "scheduled") {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    const startTime = Date.now();
+    const timestamp = new Date().toISOString();
+    console.log(`\n[CRON] ========================================`);
+    console.log(`[CRON] Starting inspiration generation`);
+    console.log(`[CRON] Reason: ${reason}`);
+    console.log(`[CRON] Date: ${today.toISOString().split('T')[0]}`);
+    console.log(`[CRON] Timestamp: ${timestamp}`);
+    console.log(`[CRON] ========================================`);
+    
+    try {
+      // Get incomplete cohorts
+      const missingCohorts = await storage.getIncompleteCohorts(
+        today,
+        [...GENDERS],
+        [...WEATHER_TYPES],
+        [...OCCASIONS]
+      );
+      
+      if (missingCohorts.length === 0) {
+        console.log("[CRON] ✅ All cohorts complete, skipping generation");
+        console.log(`[CRON] Completed at ${new Date().toISOString()}\n`);
+        return { success: true, skipped: true };
+      }
+      
+      const totalCohorts = missingCohorts.length;
+      console.log(`[CRON] 📊 Total cohorts to generate: ${totalCohorts}`);
+      console.log(`[CRON] 📊 Progress: 0% (0/${totalCohorts})`);
+      console.log(`[CRON] Starting generation...\n`);
+      
+      let successCount = 0;
+      let failCount = 0;
+      let processedCount = 0;
+      
+      // Generate each cohort with progress tracking
+      for (let i = 0; i < missingCohorts.length; i++) {
+        const cohort = missingCohorts[i];
+        const cohortNumber = i + 1;
+        const progressPercent = Math.round((processedCount / totalCohorts) * 100);
+        
+        console.log(`[CRON] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
+        console.log(`[CRON] Processing cohort ${cohortNumber}/${totalCohorts}`);
+        console.log(`[CRON] Cohort: ${cohort.gender}/${cohort.weatherType}/${cohort.occasion}`);
+        console.log(`[CRON] Progress: ${progressPercent}% (${processedCount}/${totalCohorts} completed)`);
+        console.log(`[CRON] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
+        
+        const cohortStartTime = Date.now();
+        const result = await generateSingleCohort(
+          today,
+          cohort.gender as "male" | "female",
+          cohort.weatherType as WeatherType,
+          cohort.occasion as Occasion
+        );
+        const cohortDuration = ((Date.now() - cohortStartTime) / 1000).toFixed(1);
+        
+        processedCount++;
+        const newProgressPercent = Math.round((processedCount / totalCohorts) * 100);
+        const estimatedRemaining = totalCohorts - processedCount;
+        const avgTimePerCohort = (Date.now() - startTime) / processedCount;
+        const estimatedTimeRemaining = Math.round((estimatedRemaining * avgTimePerCohort) / 1000 / 60); // in minutes
+        
+        if (result.success) {
+          successCount++;
+          console.log(`[CRON] ✅ Cohort ${cohortNumber}/${totalCohorts} completed successfully`);
+          console.log(`[CRON]    Generated: ${result.count} inspirations`);
+          console.log(`[CRON]    Duration: ${cohortDuration}s`);
+          console.log(`[CRON]    Progress: ${newProgressPercent}% (${processedCount}/${totalCohorts})`);
+          console.log(`[CRON]    Estimated time remaining: ~${estimatedTimeRemaining} minutes`);
+        } else {
+          failCount++;
+          console.log(`[CRON] ❌ Cohort ${cohortNumber}/${totalCohorts} failed`);
+          console.log(`[CRON]    Error: ${result.error}`);
+          console.log(`[CRON]    Duration: ${cohortDuration}s`);
+          console.log(`[CRON]    Progress: ${newProgressPercent}% (${processedCount}/${totalCohorts})`);
+          console.log(`[CRON]    Estimated time remaining: ~${estimatedTimeRemaining} minutes`);
+        }
+        
+        // Log progress every 25%, 50%, 75%
+        if (newProgressPercent === 25 || newProgressPercent === 50 || newProgressPercent === 75) {
+          const elapsedMinutes = ((Date.now() - startTime) / 1000 / 60).toFixed(1);
+          console.log(`\n[CRON] 📊 ===== MILESTONE: ${newProgressPercent}% Complete =====`);
+          console.log(`[CRON] 📊 Elapsed time: ${elapsedMinutes} minutes`);
+          console.log(`[CRON] 📊 Succeeded: ${successCount}, Failed: ${failCount}`);
+          console.log(`[CRON] 📊 Estimated completion: ~${estimatedTimeRemaining} minutes\n`);
+        }
+        
+        console.log(""); // Empty line for readability
+      }
+      
+      // Clean up old data
+      console.log(`[CRON] 🧹 Cleaning up old data (7+ days)...`);
+      const sevenDaysAgo = new Date();
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+      await storage.clearDailyInspirations(sevenDaysAgo);
+      await storage.clearOldAssignments(sevenDaysAgo);
+      console.log("[CRON] ✅ Cleaned up data older than 7 days");
+      
+      const totalDuration = ((Date.now() - startTime) / 1000 / 60).toFixed(1);
+      console.log(`[CRON] ========================================`);
+      console.log(`[CRON] 🎉 Generation Complete!`);
+      console.log(`[CRON] ========================================`);
+      console.log(`[CRON] Summary:`);
+      console.log(`[CRON]   Total cohorts: ${totalCohorts}`);
+      console.log(`[CRON]   ✅ Succeeded: ${successCount}`);
+      console.log(`[CRON]   ❌ Failed: ${failCount}`);
+      console.log(`[CRON]   ⏱️  Total duration: ${totalDuration} minutes`);
+      console.log(`[CRON]   📊 Success rate: ${Math.round((successCount / totalCohorts) * 100)}%`);
+      console.log(`[CRON] Completed at ${new Date().toISOString()}`);
+      console.log(`[CRON] ========================================\n`);
+      
+      return { success: true, successCount, failCount, totalDuration };
+    } catch (error) {
+      const errorDuration = ((Date.now() - startTime) / 1000 / 60).toFixed(1);
+      console.error(`[CRON] ========================================`);
+      console.error(`[CRON] ❌ Fatal Error After ${errorDuration} minutes`);
+      console.error(`[CRON] ========================================`);
+      console.error(`[CRON] Error:`, error);
+      if (error instanceof Error) {
+        console.error(`[CRON] Message: ${error.message}`);
+        console.error(`[CRON] Stack: ${error.stack}`);
+      }
+      console.error(`[CRON] ========================================\n`);
+      return { success: false, error };
+    }
+  }
+  
+  // Function to check if we should run missed generation
+  async function shouldRunMissedGeneration(): Promise<boolean> {
+    const now = new Date();
+    const utcNow = new Date(now.toISOString());
+    
+    // Get today's 4 AM UTC
+    const today4AM = new Date(utcNow);
+    today4AM.setUTCHours(4, 0, 0, 0);
+    
+    // Get next 4 AM UTC
+    const next4AM = new Date(today4AM);
+    if (utcNow >= today4AM) {
+      // Already past today's 4 AM, next is tomorrow
+      next4AM.setUTCDate(next4AM.getUTCDate() + 1);
+    }
+    
+    // Calculate hours until next 4 AM
+    const hoursUntilNext = (next4AM.getTime() - utcNow.getTime()) / (1000 * 60 * 60);
+    
+    // Calculate hours since today's 4 AM
+    const hoursSinceToday4AM = (utcNow.getTime() - today4AM.getTime()) / (1000 * 60 * 60);
+    
+    console.log(`[CRON] Checking missed generation:`);
+    console.log(`[CRON]   Current UTC: ${utcNow.toISOString()}`);
+    console.log(`[CRON]   Today's 4 AM UTC: ${today4AM.toISOString()}`);
+    console.log(`[CRON]   Next 4 AM UTC: ${next4AM.toISOString()}`);
+    console.log(`[CRON]   Hours since today's 4 AM: ${hoursSinceToday4AM.toFixed(1)}`);
+    console.log(`[CRON]   Hours until next 4 AM: ${hoursUntilNext.toFixed(1)}`);
+    
+    // Only run if:
+    // 1. More than 4 hours have passed since today's 4 AM (we're past 8 AM)
+    // 2. More than 4 hours until next 4 AM (we're not too close to next run)
+    // 3. Today's inspirations are missing or incomplete
+    if (hoursSinceToday4AM < 4) {
+      console.log(`[CRON]   ⏭️  Too close to today's 4 AM (${hoursSinceToday4AM.toFixed(1)}h ago), skipping`);
+      return false;
+    }
+    
+    if (hoursUntilNext < 4) {
+      console.log(`[CRON]   ⏭️  Too close to next 4 AM (${hoursUntilNext.toFixed(1)}h away), skipping`);
+      return false;
+    }
+    
+    // Check if today's inspirations exist and are complete
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    const status = await storage.getCohortStatus(today);
+    const totalExpected = GENDERS.length * WEATHER_TYPES.length * OCCASIONS.length;
+    const completeCount = status.complete.length;
+    
+    if (completeCount >= totalExpected) {
+      console.log(`[CRON]   ✅ Today's inspirations are complete (${completeCount}/${totalExpected} cohorts), skipping`);
+      return false;
+    }
+    
+    console.log(`[CRON]   ✅ Should run missed generation (${completeCount}/${totalExpected} cohorts complete)`);
+    return true;
+  }
+  
+  // Schedule: Run daily at 4 AM UTC
+  cron.schedule("0 4 * * *", () => {
+    generateAllInspirations("scheduled daily run");
+  }, {
+    scheduled: true,
+    timezone: "UTC"
+  });
+  
+  console.log("[CRON] ✅ Scheduled daily inspiration generation: 4:00 AM UTC");
+  
+  // Check and run missed generation on startup
+  (async () => {
+    try {
+      const shouldRun = await shouldRunMissedGeneration();
+      if (shouldRun) {
+        console.log("[CRON] Running missed generation on startup...");
+        await generateAllInspirations("missed run on startup");
+      } else {
+        console.log("[CRON] Skipping startup generation (not needed or too close to next run)");
+      }
+    } catch (error) {
+      console.error("[CRON] Error checking missed generation:", error);
+    }
+  })();
 
   const port = parseInt(process.env.PORT || "5000", 10);
   // Listen on 0.0.0.0 to allow connections from mobile devices on the same network
