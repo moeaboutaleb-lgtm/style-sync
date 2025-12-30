@@ -8,20 +8,33 @@ from io import BytesIO
 from sklearn.cluster import KMeans
 import os
 
+# Suppress warnings during import and execution
+import warnings
+warnings.filterwarnings('ignore', category=UserWarning, module='transformers')
+warnings.filterwarnings('ignore', message='.*slow image processor.*')
+warnings.filterwarnings('ignore', message='.*use_fast.*')
+
+# Set logging level for transformers/torch to reduce noise
+os.environ['TRANSFORMERS_VERBOSITY'] = 'error'
+os.environ['TOKENIZERS_PARALLELISM'] = 'false'
+
 # Import FashionCLIP with multiple fallback strategies
 FashionCLIP = None
+import_error = None
+
 try:
     # Primary: Try the documented import path
     from fashion_clip.fashion_clip import FashionCLIP
-except ImportError:
+except ImportError as e1:
+    import_error = str(e1)
     try:
         # Fallback 1: Try from model submodule
         from fashion_clip.model import FashionCLIP
-    except ImportError:
+    except ImportError as e2:
         try:
             # Fallback 2: Try direct import
             from fashion_clip import FashionCLIP
-        except ImportError:
+        except ImportError as e3:
             try:
                 # Fallback 3: Try importing the module and accessing the class
                 import fashion_clip
@@ -31,14 +44,13 @@ except ImportError:
                     fashion_clip_sub = getattr(fashion_clip, 'fashion_clip', None)
                     if fashion_clip_sub:
                         FashionCLIP = getattr(fashion_clip_sub, 'FashionCLIP', None)
-            except (ImportError, AttributeError) as e:
-                raise ImportError(f"Could not import FashionCLIP from fashion_clip package: {e}")
+            except (ImportError, AttributeError) as e4:
+                import_error = f"All import attempts failed. Last error: {e4}"
 
 if FashionCLIP is None:
-    raise ImportError("Could not import FashionCLIP from fashion_clip package. Please check the package installation.")
-
-# Set logging level for transformers/torch to reduce noise
-os.environ['TRANSFORMERS_VERBOSITY'] = 'error'
+    error_msg = f"Could not import FashionCLIP from fashion_clip package. {import_error or 'Unknown error'}"
+    print(json.dumps({"error": error_msg}), file=sys.stderr)
+    sys.exit(1)
 
 # Pre-defined color map for CV distance calculation (RGB)
 COLOR_MAP = {
@@ -88,10 +100,14 @@ def verify():
         # Read input from stdin to avoid E2BIG errors with long URLs
         input_data = sys.stdin.read()
         if not input_data:
-            print(json.dumps({"error": "No input data provided"}))
-            return
+            print(json.dumps({"error": "No input data provided"}), file=sys.stderr)
+            sys.exit(1)
 
-        data = json.loads(input_data)
+        try:
+            data = json.loads(input_data)
+        except json.JSONDecodeError as e:
+            print(json.dumps({"error": f"Invalid JSON input: {e}"}), file=sys.stderr)
+            sys.exit(1)
         img_url = data.get('imageUrl')
         target_color = data.get('color')
         target_material = data.get('material')
@@ -100,17 +116,22 @@ def verify():
         mode = data.get('mode', 'verify') # 'verify' or 'analyze'
 
         if not img_url:
-            print(json.dumps({"error": "No imageUrl provided"}))
-            return
+            print(json.dumps({"error": "No imageUrl provided"}), file=sys.stderr)
+            sys.exit(1)
 
         # Load image from URL
-        response = requests.get(img_url, timeout=10)
-        response.raise_for_status()
-        img = Image.open(BytesIO(response.content))
+        try:
+            response = requests.get(img_url, timeout=10)
+            response.raise_for_status()
+            img = Image.open(BytesIO(response.content))
+        except Exception as e:
+            print(json.dumps({"error": f"Failed to load image from URL: {e}"}), file=sys.stderr)
+            sys.exit(1)
         
         if mode == 'analyze':
             # Analysis mode for "Add Item" feature
             # 1. Detect dominant color
+            print("Step 1: Detecting dominant color...", file=sys.stderr)
             dom_rgb = get_dominant_color(img)
             
             # Find closest color name
@@ -122,8 +143,15 @@ def verify():
                     min_dist = dist
                     best_color = name
             
+            print(f"Step 2: Initializing Fashion-CLIP model...", file=sys.stderr)
             # 2. Detect material & category (Fashion-CLIP)
-            fclip = FashionCLIP('fashion-clip')
+            try:
+                fclip = FashionCLIP('fashion-clip')
+                print("Step 3: Model loaded, encoding image...", file=sys.stderr)
+            except Exception as e:
+                error_msg = f"Failed to initialize FashionCLIP: {e}"
+                print(json.dumps({"error": error_msg}), file=sys.stderr)
+                sys.exit(1)
             
             material_candidates = ["cotton", "linen", "leather", "silk", "wool", "polyester", "denim", "mesh", "suede", "knit"]
             category_candidates = ["Tops", "Bottoms", "Shoes", "Outerwear", "Accessories", "Dresses"]
@@ -132,20 +160,31 @@ def verify():
             mat_prompts = [f"a photo of {m} clothing" for m in material_candidates]
             cat_prompts = [f"a photo of {c}" for c in category_candidates]
             
-            image_embeddings = fclip.encode_images([img], batch_size=1)
-            image_embeddings = image_embeddings / np.linalg.norm(image_embeddings, axis=1, keepdims=True)
-            
-            # Material detection
-            mat_embeddings = fclip.encode_text(mat_prompts, batch_size=len(mat_prompts))
-            mat_embeddings = mat_embeddings / np.linalg.norm(mat_embeddings, axis=1, keepdims=True)
-            mat_similarities = (image_embeddings @ mat_embeddings.T).flatten()
-            best_mat_idx = np.argmax(mat_similarities)
-            
-            # Category detection
-            cat_embeddings = fclip.encode_text(cat_prompts, batch_size=len(cat_prompts))
-            cat_embeddings = cat_embeddings / np.linalg.norm(cat_embeddings, axis=1, keepdims=True)
-            cat_similarities = (image_embeddings @ cat_embeddings.T).flatten()
-            best_cat_idx = np.argmax(cat_similarities)
+            try:
+                print("Step 4: Encoding image...", file=sys.stderr)
+                image_embeddings = fclip.encode_images([img], batch_size=1)
+                image_embeddings = image_embeddings / np.linalg.norm(image_embeddings, axis=1, keepdims=True)
+                
+                # Material detection
+                print("Step 5: Detecting material...", file=sys.stderr)
+                mat_embeddings = fclip.encode_text(mat_prompts, batch_size=len(mat_prompts))
+                mat_embeddings = mat_embeddings / np.linalg.norm(mat_embeddings, axis=1, keepdims=True)
+                mat_similarities = (image_embeddings @ mat_embeddings.T).flatten()
+                best_mat_idx = np.argmax(mat_similarities)
+                
+                # Category detection
+                print("Step 6: Detecting category...", file=sys.stderr)
+                cat_embeddings = fclip.encode_text(cat_prompts, batch_size=len(cat_prompts))
+                cat_embeddings = cat_embeddings / np.linalg.norm(cat_embeddings, axis=1, keepdims=True)
+                cat_similarities = (image_embeddings @ cat_embeddings.T).flatten()
+                best_cat_idx = np.argmax(cat_similarities)
+                
+                print("Step 7: Analysis complete!", file=sys.stderr)
+            except Exception as e:
+                import traceback
+                error_details = f"Failed to encode with FashionCLIP: {e}\n{traceback.format_exc()}"
+                print(json.dumps({"error": error_details}), file=sys.stderr)
+                sys.exit(1)
             
             print(json.dumps({
                 "detected_color": best_color,
@@ -182,7 +221,15 @@ def verify():
         # 2. Material Verification (Fashion-CLIP)
         if target_material:
             # Initialize Fashion-CLIP (weights should be pre-cached)
-            fclip = FashionCLIP('fashion-clip')
+            print(f"Initializing Fashion-CLIP for material verification...", file=sys.stderr)
+            try:
+                fclip = FashionCLIP('fashion-clip')
+                print("Model loaded, encoding...", file=sys.stderr)
+            except Exception as e:
+                import traceback
+                error_details = f"Failed to initialize FashionCLIP: {e}\n{traceback.format_exc()}"
+                print(json.dumps({"error": error_details}), file=sys.stderr)
+                sys.exit(1)
             
             # Build zero-shot candidates
             # We compare the target material against a generic "something else" 
@@ -204,24 +251,37 @@ def verify():
             if "leather" in material_lower:
                 candidates.append(f"a photo of fabric {category}")
 
-            image_embeddings = fclip.encode_images([img], batch_size=1)
-            text_embeddings = fclip.encode_text(candidates, batch_size=len(candidates))
-            
-            # Normalize and calculate cosine similarity
-            image_embeddings = image_embeddings / np.linalg.norm(image_embeddings, axis=1, keepdims=True)
-            text_embeddings = text_embeddings / np.linalg.norm(text_embeddings, axis=1, keepdims=True)
-            similarities = (image_embeddings @ text_embeddings.T).flatten()
-            
-            # Check if the target material (index 0) has the highest similarity
-            best_match_idx = np.argmax(similarities)
-            results["material_match"] = best_match_idx == 0
-            results["details"]["material_similarities"] = similarities.tolist()
-            results["details"]["best_match"] = candidates[best_match_idx]
+            try:
+                image_embeddings = fclip.encode_images([img], batch_size=1)
+                text_embeddings = fclip.encode_text(candidates, batch_size=len(candidates))
+                
+                # Normalize and calculate cosine similarity
+                image_embeddings = image_embeddings / np.linalg.norm(image_embeddings, axis=1, keepdims=True)
+                text_embeddings = text_embeddings / np.linalg.norm(text_embeddings, axis=1, keepdims=True)
+                similarities = (image_embeddings @ text_embeddings.T).flatten()
+                
+                # Check if the target material (index 0) has the highest similarity
+                best_match_idx = np.argmax(similarities)
+                results["material_match"] = best_match_idx == 0
+                results["details"]["material_similarities"] = similarities.tolist()
+                results["details"]["best_match"] = candidates[best_match_idx]
+                print(f"Material verification complete: match={results['material_match']}", file=sys.stderr)
+            except Exception as e:
+                import traceback
+                error_details = f"Failed to encode with FashionCLIP: {e}\n{traceback.format_exc()}"
+                print(json.dumps({"error": error_details}), file=sys.stderr)
+                sys.exit(1)
 
         print(json.dumps(results))
 
     except Exception as e:
-        print(json.dumps({"error": str(e)}))
+        import traceback
+        error_details = {
+            "error": str(e),
+            "traceback": traceback.format_exc()
+        }
+        print(json.dumps(error_details), file=sys.stderr)
+        sys.exit(1)
 
 if __name__ == "__main__":
     verify()

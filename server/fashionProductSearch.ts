@@ -133,20 +133,67 @@ export async function verifyProductLocally(
       errorOutput += data.toString();
     });
 
-    // Set a timeout for the local engine (15 seconds)
+    // Set a timeout for the local engine (45 seconds to account for model loading)
     const timeout = setTimeout(() => {
-      console.warn(`      ⚠️ Local engine timed out for "${productTitle}"`);
-      py.kill();
+      console.warn(`      ⚠️ Local engine timed out for "${productTitle}" (45s limit exceeded)`);
+      py.kill('SIGTERM');
+      // Give it a moment to clean up, then force kill
+      setTimeout(() => {
+        try {
+          py.kill('SIGKILL');
+        } catch (e) {
+          // Process already dead
+        }
+      }, 2000);
       resolve(false);
-    }, 15000);
+    }, 45000);
 
-    py.on('close', (code) => {
+    py.on('error', (err) => {
+      clearTimeout(timeout);
+      console.error(`      ✗ Failed to spawn Python process:`, err);
+      resolve(false);
+    });
+
+    py.on('close', (code, signal) => {
       clearTimeout(timeout);
       
-      if (code !== 0) {
+      // Filter out transformer warnings from stderr (they're not errors)
+      // But keep actual JSON error responses
+      const actualErrors = errorOutput
+        .split('\n')
+        .filter(line => {
+          const trimmed = line.trim();
+          if (!trimmed) return false;
+          // Filter out transformer warnings
+          if (line.includes('Using a slow image processor') || line.includes('use_fast')) return false;
+          // Keep JSON error responses (they start with {"error":)
+          if (trimmed.startsWith('{') && trimmed.includes('"error"')) return true;
+          // Keep other error-like messages
+          if (trimmed.toLowerCase().includes('error') || trimmed.toLowerCase().includes('failed') || trimmed.toLowerCase().includes('traceback')) return true;
+          return false;
+        })
+        .join('\n');
+      
+      if (code !== 0 && code !== null) {
         // If local engine fails, it might be due to missing dependencies in dev
         // We log it but return false so the search can continue
-        console.error(`      ✗ Local engine error (code ${code}):`, errorOutput);
+        console.error(`      ✗ Local engine error (code ${code}, signal ${signal || 'none'})`);
+        if (actualErrors) {
+          console.error(`      Error details:`, actualErrors);
+        } else if (errorOutput.trim()) {
+          console.error(`      Raw stderr:`, errorOutput.substring(0, 500)); // Limit output length
+        }
+        return resolve(false);
+      }
+      
+      // If code is null, the process might have been killed or crashed
+      if (code === null) {
+        console.error(`      ✗ Local engine process terminated unexpectedly (signal: ${signal || 'none'})`);
+        if (actualErrors) {
+          console.error(`      Error output:`, actualErrors);
+        } else if (errorOutput.trim()) {
+          console.error(`      Raw stderr:`, errorOutput.substring(0, 500));
+        }
         return resolve(false);
       }
       
@@ -154,6 +201,9 @@ export async function verifyProductLocally(
         const trimmedOutput = output.trim();
         if (!trimmedOutput) {
           console.error(`      ✗ Local engine returned empty output`);
+          if (actualErrors) {
+            console.error(`      Error output:`, actualErrors);
+          }
           return resolve(false);
         }
 
@@ -174,6 +224,9 @@ export async function verifyProductLocally(
         resolve(isMatch);
       } catch (e) {
         console.error(`      ✗ Failed to parse local engine output:`, output);
+        if (actualErrors) {
+          console.error(`      Error output:`, actualErrors);
+        }
         resolve(false);
       }
     });
@@ -215,15 +268,82 @@ export async function analyzeProductLocally(
     py.stdout.on('data', (data) => output += data.toString());
     py.stderr.on('data', (data) => errorOutput += data.toString());
 
-    py.on('close', (code) => {
-      if (code !== 0) {
-        console.error(`      ✗ Local analysis error (code ${code}):`, errorOutput);
+    // Set a timeout for the local analysis (30 seconds to account for model loading)
+    const timeout = setTimeout(() => {
+      console.warn(`      ⚠️ Local analysis timed out (30s limit exceeded)`);
+      py.kill('SIGTERM');
+      // Give it a moment to clean up, then force kill
+      setTimeout(() => {
+        try {
+          py.kill('SIGKILL');
+        } catch (e) {
+          // Process already dead
+        }
+      }, 2000);
+      resolve(null);
+    }, 30000);
+
+    py.on('error', (err) => {
+      clearTimeout(timeout);
+      console.error(`      ✗ Failed to spawn Python process:`, err);
+      resolve(null);
+    });
+
+    py.on('close', (code, signal) => {
+      clearTimeout(timeout);
+      // Filter out transformer warnings from stderr (they're not errors)
+      // But keep actual JSON error responses
+      const actualErrors = errorOutput
+        .split('\n')
+        .filter(line => {
+          const trimmed = line.trim();
+          if (!trimmed) return false;
+          // Filter out transformer warnings
+          if (line.includes('Using a slow image processor') || line.includes('use_fast')) return false;
+          // Keep JSON error responses (they start with {"error":)
+          if (trimmed.startsWith('{') && trimmed.includes('"error"')) return true;
+          // Keep other error-like messages
+          if (trimmed.toLowerCase().includes('error') || trimmed.toLowerCase().includes('failed') || trimmed.toLowerCase().includes('traceback')) return true;
+          return false;
+        })
+        .join('\n');
+      
+      if (code !== 0 && code !== null) {
+        console.error(`      ✗ Local analysis error (code ${code}, signal ${signal || 'none'})`);
+        if (actualErrors) {
+          console.error(`      Error details:`, actualErrors);
+        } else if (errorOutput.trim()) {
+          console.error(`      Raw stderr:`, errorOutput.substring(0, 500)); // Limit output length
+        }
+        return resolve(null);
+      }
+      
+      // If code is null, the process might have been killed or crashed
+      if (code === null) {
+        console.error(`      ✗ Local analysis process terminated unexpectedly (signal: ${signal || 'none'})`);
+        if (actualErrors) {
+          console.error(`      Error output:`, actualErrors);
+        } else if (errorOutput.trim()) {
+          console.error(`      Raw stderr:`, errorOutput.substring(0, 500));
+        }
         return resolve(null);
       }
       
       try {
-        const result = JSON.parse(output.trim());
-        if (result.error) return resolve(null);
+        const trimmedOutput = output.trim();
+        if (!trimmedOutput) {
+          console.error(`      ✗ Local analysis returned empty output`);
+          if (actualErrors) {
+            console.error(`      Error output:`, actualErrors);
+          }
+          return resolve(null);
+        }
+        
+        const result = JSON.parse(trimmedOutput);
+        if (result.error) {
+          console.error(`      ✗ Local analysis error:`, result.error);
+          return resolve(null);
+        }
         
         console.log(`      ✅ Analysis complete: Detected ${result.detected_color} ${result.detected_material} (${result.detected_category})`);
         resolve({
@@ -232,6 +352,10 @@ export async function analyzeProductLocally(
           category: result.detected_category
         });
       } catch (e) {
+        console.error(`      ✗ Failed to parse local analysis output:`, output);
+        if (actualErrors) {
+          console.error(`      Error output:`, actualErrors);
+        }
         resolve(null);
       }
     });
