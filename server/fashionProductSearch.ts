@@ -1,6 +1,8 @@
 import fetch from "node-fetch";
 import { GoogleGenAI } from "@google/genai";
 import pLimit from "p-limit";
+import { spawn } from "child_process";
+import path from "path";
 
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 
@@ -83,6 +85,140 @@ async function throttleApiCall(): Promise<void> {
   }
   
   lastApiCallTime = Date.now();
+}
+
+// Local Fashion Engine Verification (Color CV + Material Fashion-CLIP)
+export async function verifyProductLocally(
+  imageUrl: string,
+  desiredColor: string | undefined,
+  desiredMaterial: string | undefined,
+  category: string,
+  productTitle: string
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    // Determine python path (production uses venv)
+    const pythonPath = process.env.NODE_ENV === 'production' 
+      ? '/app/.venv/bin/python3' 
+      : (process.platform === 'win32' ? 'python' : 'python3');
+    
+    const scriptPath = path.join(process.cwd(), 'server', 'verify_fashion.py');
+    
+    console.log(`      🚀 Local Verification: Analyzing "${productTitle}" via Fashion Engine...`);
+    
+    // Check if script exists before spawning
+    const py = spawn(pythonPath, [scriptPath, JSON.stringify({
+      imageUrl,
+      color: desiredColor,
+      material: desiredMaterial,
+      category,
+      productTitle
+    })]);
+
+    let output = '';
+    let errorOutput = '';
+
+    py.stdout.on('data', (data) => {
+      output += data.toString();
+    });
+
+    py.stderr.on('data', (data) => {
+      errorOutput += data.toString();
+    });
+
+    // Set a timeout for the local engine (15 seconds)
+    const timeout = setTimeout(() => {
+      console.warn(`      ⚠️ Local engine timed out for "${productTitle}"`);
+      py.kill();
+      resolve(false);
+    }, 15000);
+
+    py.on('close', (code) => {
+      clearTimeout(timeout);
+      
+      if (code !== 0) {
+        // If local engine fails, it might be due to missing dependencies in dev
+        // We log it but return false so the search can continue
+        console.error(`      ✗ Local engine error (code ${code}):`, errorOutput);
+        return resolve(false);
+      }
+      
+      try {
+        const trimmedOutput = output.trim();
+        if (!trimmedOutput) {
+          console.error(`      ✗ Local engine returned empty output`);
+          return resolve(false);
+        }
+
+        const result = JSON.parse(trimmedOutput);
+        if (result.error) {
+          console.error(`      ✗ Local engine logic error:`, result.error);
+          return resolve(false);
+        }
+        
+        const isMatch = result.color_match && result.material_match;
+        
+        if (isMatch) {
+          console.log(`      ✅ Local match confirmed! (Color Dist: ${result.details?.color_distance?.toFixed(1) || 'N/A'}, Material Conf: ${result.details?.material_confidence?.toFixed(2) || 'N/A'})`);
+        } else {
+          console.log(`      ✗ Local rejection: ${!result.color_match ? 'Color mismatch' : 'Material mismatch'}`);
+        }
+        
+        resolve(isMatch);
+      } catch (e) {
+        console.error(`      ✗ Failed to parse local engine output:`, output);
+        resolve(false);
+      }
+    });
+  });
+}
+
+// Local Fashion Engine Analysis (for Auto-Detection)
+export async function analyzeProductLocally(
+  imageUrl: string,
+  category: string = "clothing"
+): Promise<{ color: string; material: string; category: string } | null> {
+  return new Promise((resolve) => {
+    const pythonPath = process.env.NODE_ENV === 'production' 
+      ? '/app/.venv/bin/python3' 
+      : (process.platform === 'win32' ? 'python' : 'python3');
+    
+    const scriptPath = path.join(process.cwd(), 'server', 'verify_fashion.py');
+    
+    console.log(`      🚀 Local Analysis: Detecting attributes for wardrobe item...`);
+    
+    const py = spawn(pythonPath, [scriptPath, JSON.stringify({
+      imageUrl,
+      category,
+      mode: 'analyze'
+    })]);
+
+    let output = '';
+    let errorOutput = '';
+
+    py.stdout.on('data', (data) => output += data.toString());
+    py.stderr.on('data', (data) => errorOutput += data.toString());
+
+    py.on('close', (code) => {
+      if (code !== 0) {
+        console.error(`      ✗ Local analysis error (code ${code}):`, errorOutput);
+        return resolve(null);
+      }
+      
+      try {
+        const result = JSON.parse(output.trim());
+        if (result.error) return resolve(null);
+        
+        console.log(`      ✅ Analysis complete: Detected ${result.detected_color} ${result.detected_material} (${result.detected_category})`);
+        resolve({
+          color: result.detected_color,
+          material: result.detected_material,
+          category: result.detected_category
+        });
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  });
 }
 
 // Gemini Flash vision verification for product matching (color + material)
@@ -328,36 +464,37 @@ async function findMatchingProductImage(
       if (urlLower.includes(keyword)) {
         console.log(`    ✓ Filename match: Found "${keyword}" in URL`);
         
-        // Step 3: Verify with Gemini Flash (accurate path)
-        const isVerified = await verifyProductWithGemini(imageUrl, desiredColor, desiredMaterial, productTitle, category);
+        // Step 3: Verify with Local Fashion Engine (Color CV + Material CLIP)
+        // This is faster and free compared to Gemini
+        const isVerified = await verifyProductLocally(imageUrl, desiredColor, desiredMaterial, category, productTitle);
         if (isVerified) {
-          console.log(`    ✅ Gemini confirmed: Image matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
+          console.log(`    ✅ Local engine confirmed: Image matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
           return imageUrl;
         } else {
-          console.log(`    ⚠️ Gemini rejected filename match - continuing search...`);
+          console.log(`    ⚠️ Local engine rejected or failed - continuing search...`);
           // Continue searching other images
         }
       }
     }
   }
   
-  // Step 4: No filename match - check ALL images with Gemini Flash until we find a match
-  console.log(`    No filename match for "${desiredColor}". Checking all ${allImages.length} images with Gemini...`);
+  // Step 4: No filename match - check ALL images with Local Engine until we find a match
+  console.log(`    No filename match for "${desiredColor}". Checking all ${allImages.length} images with Local Engine...`);
   
   for (let i = 0; i < allImages.length; i++) {
     const imageUrl = allImages[i];
     console.log(`    Checking image ${i + 1}/${allImages.length}...`);
     
     try {
-      const isMatch = await verifyProductWithGemini(imageUrl, desiredColor, desiredMaterial, productTitle, category);
+      const isMatch = await verifyProductLocally(imageUrl, desiredColor, desiredMaterial, category, productTitle);
       if (isMatch) {
-        console.log(`    ✅ Gemini confirmed: Image ${i + 1} matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
+        console.log(`    ✅ Local engine confirmed: Image ${i + 1} matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
         return imageUrl;
       } else {
-        console.log(`    ❌ Gemini rejected: Image ${i + 1} does not match.`);
+        console.log(`    ❌ Local engine rejected: Image ${i + 1} does not match.`);
       }
     } catch (error) {
-      console.warn(`    ⚠️ Gemini check failed for image ${i + 1}:`, error);
+      console.warn(`    ⚠️ Local engine check failed for image ${i + 1}:`, error);
     }
   }
   

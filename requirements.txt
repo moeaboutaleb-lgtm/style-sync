@@ -1,4 +1,8 @@
 rembg>=2.0.69
 pillow>=12.0.0
 onnxruntime>=1.23.2
-
+fashion-clip
+opencv-python-headless
+scikit-learn
+numpy
+torch --index-url https://download.pytorch.org/whl/cpu
