@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y \
     gnupg \
     lsb-release \
     python3.11 \
+    python3.11-dev \
     python3.11-venv \
     python3-pip \
     libstdc++6 \
