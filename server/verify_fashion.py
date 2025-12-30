@@ -5,7 +5,10 @@ import cv2
 import requests
 from PIL import Image
 from io import BytesIO
-from fashion_clip.model import FashionCLIP
+try:
+    from fashion_clip.model import FashionCLIP
+except ImportError:
+    from fashion_clip import FashionCLIP
 from sklearn.cluster import KMeans
 import os
 
