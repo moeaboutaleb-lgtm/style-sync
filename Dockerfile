@@ -38,11 +38,21 @@ RUN python3.11 -m venv /app/.venv \
 # Copy application code
 COPY . .
 
-# Note: Railway environment variables are available at runtime, but for Expo builds
-# we need EXPO_PUBLIC_* variables at build time. These should be set in Railway's
-# environment variables, but they may not be available during Docker build.
-# The build will proceed, but if these are missing, the app will show an error at runtime.
-# Check for them and warn, but don't fail the build.
+# Railway makes environment variables available during Docker builds
+# We need to explicitly accept them as ARG and set as ENV for the build process
+# This ensures they're available when Metro bundles the Expo app
+ARG EXPO_PUBLIC_SUPABASE_URL
+ARG EXPO_PUBLIC_SUPABASE_ANON_KEY
+ARG EXPO_PUBLIC_DOMAIN
+ARG RAILWAY_PUBLIC_DOMAIN
+
+# Set as environment variables for the build process
+ENV EXPO_PUBLIC_SUPABASE_URL=${EXPO_PUBLIC_SUPABASE_URL}
+ENV EXPO_PUBLIC_SUPABASE_ANON_KEY=${EXPO_PUBLIC_SUPABASE_ANON_KEY}
+ENV EXPO_PUBLIC_DOMAIN=${EXPO_PUBLIC_DOMAIN}
+ENV RAILWAY_PUBLIC_DOMAIN=${RAILWAY_PUBLIC_DOMAIN}
+
+# Validate and log environment variables (warn but don't fail)
 RUN node scripts/validate-expo-env.js || echo "⚠️  WARNING: EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY not set. The app will show an error at runtime. Set these in Railway Dashboard → Your Service → Variables and redeploy."
 
 # Build server and Expo static assets
