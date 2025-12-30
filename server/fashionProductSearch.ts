@@ -85,10 +85,16 @@ async function throttleApiCall(): Promise<void> {
   lastApiCallTime = Date.now();
 }
 
-// Gemini Flash vision verification for color matching (fast model with good rate limits)
-async function verifyColorWithGemini(imageUrl: string, desiredColor: string, category: string = "item"): Promise<boolean> {
-  // Check cache first - include category in cache key
-  const cacheKey = `${imageUrl}|${desiredColor.toLowerCase()}|${category.toLowerCase()}`;
+// Gemini Flash vision verification for product matching (color + material)
+async function verifyProductWithGemini(
+  imageUrl: string, 
+  desiredColor: string, 
+  desiredMaterial: string | undefined,
+  productTitle: string,
+  category: string = "item"
+): Promise<boolean> {
+  // Check cache first - include material and title in cache key
+  const cacheKey = `${imageUrl}|${desiredColor.toLowerCase()}|${desiredMaterial?.toLowerCase() || 'none'}|${category.toLowerCase()}`;
   if (geminiCache.has(cacheKey)) {
     console.log(`      ✓ Cache hit for Gemini verification`);
     return geminiCache.get(cacheKey)!;
@@ -107,7 +113,7 @@ async function verifyColorWithGemini(imageUrl: string, desiredColor: string, cat
       }
       lastGeminiCallTime = Date.now();
       
-      console.log(`      🎨 Verifying ${category} color with Gemini Flash: "${desiredColor}"`);
+      console.log(`      🎨 Verifying ${category} with Gemini Flash: "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
       
       // Fetch image with proper error handling and Content-Type detection
       const imageData = await fetchImageAsBase64(imageUrl);
@@ -117,11 +123,18 @@ async function verifyColorWithGemini(imageUrl: string, desiredColor: string, cat
         return false;
       }
       
-      // Stricter prompt that explicitly rejects accents/trim and focuses on main body color
-      const prompt = `Is this ${category} PRIMARILY ${desiredColor}? 
-The main body/surface of the ${category} must be ${desiredColor}, not just accents, laces, logos, or trim.
-If the ${category} is mostly white, gray, brown, or any other color with just some ${desiredColor} details, answer "no".
-Answer with just "yes" or "no".`;
+      // Combined prompt for color AND material verification
+      let prompt = `Look at this image of a ${category} and its product title: "${productTitle}".
+Is this ${category} PRIMARILY ${desiredColor}? 
+The main body/surface must be ${desiredColor}, not just accents or trim.`;
+
+      if (desiredMaterial) {
+        prompt += `\nALSO, is this ${category} made of ${desiredMaterial}? 
+Use both the visual texture in the image and the product title to decide. 
+For example, if Linen is requested, reject products that are clearly Chino, Cotton, or Leather.`;
+      }
+
+      prompt += `\nAnswer with just "yes" or "no".`;
       
       const geminiResponse = await gemini.models.generateContent({
         model: "gemini-2.5-flash",
@@ -134,7 +147,7 @@ Answer with just "yes" or "no".`;
         }]
       });
       
-      // Parse Gemini SDK response - the .text property provides direct access
+      // Parse Gemini SDK response
       const answer = (geminiResponse.text || "").toLowerCase().trim();
       
       if (!answer) {
@@ -155,7 +168,7 @@ Answer with just "yes" or "no".`;
     } catch (error: any) {
       console.warn(`      ⚠ Gemini Flash verification failed:`, error.message);
       geminiCache.set(cacheKey, false); // Cache negative result
-      return false; // Fall back to filename matching only
+      return false; 
     }
   });
 }
@@ -246,65 +259,6 @@ const COLOR_KEYWORDS: Record<string, string[]> = {
   cream: ['cream', 'crème', 'crema'],
 };
 
-// Material keywords for smart matching and conflict detection
-const MATERIAL_KEYWORDS: Record<string, string[]> = {
-  mesh: ['mesh', 'knit', 'synthetic', 'breathable', 'textile', 'nylon', 'polyester'],
-  leather: ['leather', 'bovine', 'skin', 'suede', 'calfskin', 'lambskin', 'grain'],
-  cotton: ['cotton', 'canvas', 'denim', 'jersey', 'twill'],
-  wool: ['wool', 'cashmere', 'merino', 'knitwear'],
-  silk: ['silk', 'satin', 'chiffon'],
-  linen: ['linen', 'flax'],
-  rubber: ['rubber', 'gum'],
-};
-
-/**
- * Tiered material verification logic:
- * 1. Check Metadata match
- * 2. Check Title match
- * 3. Check for Conflicts (e.g. requested mesh but found leather)
- */
-function verifyMaterialMatch(
-  productName: string,
-  apiMaterial: string | undefined,
-  desiredMaterial: string
-): { isMatch: boolean; isConflict: boolean; reason: string } {
-  const normalizedDesired = desiredMaterial.toLowerCase().trim();
-  const normalizedName = productName.toLowerCase();
-  const normalizedMeta = (apiMaterial || "").toLowerCase();
-  
-  const keywords = MATERIAL_KEYWORDS[normalizedDesired] || [normalizedDesired];
-  
-  // 1. Check Metadata for Match
-  for (const kw of keywords) {
-    if (normalizedMeta.includes(kw)) {
-      return { isMatch: true, isConflict: false, reason: `Verified match: Found "${kw}" in metadata` };
-    }
-  }
-  
-  // 2. Check Title for Match
-  for (const kw of keywords) {
-    if (normalizedName.includes(kw)) {
-      return { isMatch: true, isConflict: false, reason: `Verified match: Found "${kw}" in title` };
-    }
-  }
-  
-  // 3. Check for Conflicts (Requested X, found Y)
-  // If user wants mesh, but metadata or title says leather, it's a conflict
-  for (const [materialGroup, conflictKeywords] of Object.entries(MATERIAL_KEYWORDS)) {
-    if (materialGroup === normalizedDesired) continue; // Don't conflict with yourself
-    
-    for (const kw of conflictKeywords) {
-      if (normalizedMeta.includes(kw) || normalizedName.includes(kw)) {
-        // Special case: "leather trim" might be okay, but "100% leather" is not.
-        // For now, we lean toward strictness to solve the user's issue.
-        return { isMatch: false, isConflict: true, reason: `Conflict: Requested "${normalizedDesired}" but found "${kw}"` };
-      }
-    }
-  }
-  
-  return { isMatch: false, isConflict: false, reason: "Unknown: No explicit match or conflict found" };
-}
-
 /**
  * Helper function to check if two colors match using shared vocabulary
  */
@@ -332,16 +286,18 @@ function colorsMatch(apiColor: string | undefined, desiredColor: string): boolea
 }
 
 /**
- * Smart color matching using API metadata + filename keywords + Gemini Flash vision verification
+ * Smart product matching using API metadata + filename keywords + Gemini Flash vision verification
  * STRICT STRATEGY - Returns null if no match found so caller can try next product:
  * 1. Check API-provided color metadata (trust it when available)
  * 2. Try filename keyword matching + Gemini verification for those matches
  * 3. Check ALL images with Gemini Flash
  * 4. Return null if no match - caller should try next product
  */
-async function findColorMatchingImage(
+async function findMatchingProductImage(
   allImages: string[],
   desiredColor: string | undefined,
+  desiredMaterial: string | undefined,
+  productTitle: string,
   category: string,
   apiColor?: string
 ): Promise<string | null> {
@@ -354,10 +310,11 @@ async function findColorMatchingImage(
   // Get all possible keywords for this color
   const colorKeywords = COLOR_KEYWORDS[normalizedColor] || [normalizedColor];
   
-  console.log(`    🔍 Searching for ${desiredColor} among ${allImages.length} images...`);
+  console.log(`    🔍 Searching for ${desiredColor}${desiredMaterial ? ` and ${desiredMaterial}` : ''} among ${allImages.length} images...`);
   
   // Step 1: Check API-provided color metadata (trust it when available)
-  if (apiColor && colorsMatch(apiColor, desiredColor)) {
+  // Note: We still call Gemini if material is specified, as metadata only covers color
+  if (apiColor && colorsMatch(apiColor, desiredColor) && !desiredMaterial) {
     console.log(`    ✅ API color metadata match: "${apiColor}" matches "${desiredColor}"`);
     return allImages[0]; // API says this product is the right color, use first (usually best) image
   }
@@ -372,9 +329,9 @@ async function findColorMatchingImage(
         console.log(`    ✓ Filename match: Found "${keyword}" in URL`);
         
         // Step 3: Verify with Gemini Flash (accurate path)
-        const isVerified = await verifyColorWithGemini(imageUrl, desiredColor, category);
+        const isVerified = await verifyProductWithGemini(imageUrl, desiredColor, desiredMaterial, productTitle, category);
         if (isVerified) {
-          console.log(`    ✅ Gemini confirmed: Image matches "${desiredColor}"`);
+          console.log(`    ✅ Gemini confirmed: Image matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
           return imageUrl;
         } else {
           console.log(`    ⚠️ Gemini rejected filename match - continuing search...`);
@@ -387,32 +344,25 @@ async function findColorMatchingImage(
   // Step 4: No filename match - check ALL images with Gemini Flash until we find a match
   console.log(`    No filename match for "${desiredColor}". Checking all ${allImages.length} images with Gemini...`);
   
-  let geminiChecked = 0;
-  let geminiRejected = 0;
-  
   for (let i = 0; i < allImages.length; i++) {
     const imageUrl = allImages[i];
     console.log(`    Checking image ${i + 1}/${allImages.length}...`);
     
     try {
-      geminiChecked++;
-      const isMatch = await verifyColorWithGemini(imageUrl, desiredColor, category);
+      const isMatch = await verifyProductWithGemini(imageUrl, desiredColor, desiredMaterial, productTitle, category);
       if (isMatch) {
-        console.log(`    ✅ Gemini confirmed: Image ${i + 1} matches "${desiredColor}"`);
+        console.log(`    ✅ Gemini confirmed: Image ${i + 1} matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
         return imageUrl;
       } else {
-        geminiRejected++;
-        console.log(`    ❌ Gemini rejected: Image ${i + 1} does not match "${desiredColor}"`);
+        console.log(`    ❌ Gemini rejected: Image ${i + 1} does not match.`);
       }
     } catch (error) {
       console.warn(`    ⚠️ Gemini check failed for image ${i + 1}:`, error);
-      // Don't count errors as rejections - treat as inconclusive
     }
   }
   
   // Step 5: All images checked, none matched
-  // Return null so caller can try next product
-  console.log(`    ❌ COLOR MISMATCH: Checked all ${allImages.length} images - none matched "${desiredColor}". Will try next product.`);
+  console.log(`    ❌ PRODUCT MISMATCH: Checked all ${allImages.length} images - no match for "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}.`);
   return null;
 }
 
@@ -888,40 +838,40 @@ export async function searchFashionProduct(
     return cloneProduct(firstProduct);
   }
   
-  // ITERATE through ALL products until we find one that passes material AND color verification
-  let fallbackProduct: FashionProduct | null = null;
-  let firstUnknownProduct: FashionProduct | null = null;
-  
-  for (let i = 0; i < allProducts.length; i++) {
-    const product = allProducts[i];
-    console.log(`\n  🔍 Processing product ${i + 1}/${allProducts.length}: "${product.name}"`);
-    
-    // 1. MATERIAL VERIFICATION (Fast)
-    if (desiredMaterial) {
-      const { isMatch, isConflict, reason } = verifyMaterialMatch(
-        product.name, 
-        product.apiMaterial, 
-        desiredMaterial
-      );
-      
-      console.log(`    🧪 Material Validation: ${reason}`);
-      
-      if (isConflict) {
-        console.log(`    ✗ STRICT REJECT: Material conflict detected. Skipping.`);
-        continue;
-      }
-      
-      if (!isMatch) {
-        if (!firstUnknownProduct) firstUnknownProduct = product;
-        console.log(`    ⚠️ UNKNOWN: No explicit material match. Will keep as lower priority.`);
-        // We don't skip yet, we check color, but we prefer verified matches
-      }
-    }
+  // 1. FAST TEXT FILTER & PRIORITIZATION
+  // Pass 1: Products where the material is explicitly mentioned in the title (High Priority)
+  // Pass 2: All other products (Standard Priority)
+  const highPriorityProducts: FashionProduct[] = [];
+  const standardPriorityProducts: FashionProduct[] = [];
 
-    // 2. COLOR VERIFICATION (Slow)
-    const matchedImage = await findColorMatchingImage(
+  if (desiredMaterial) {
+    const materialLower = desiredMaterial.toLowerCase().trim();
+    allProducts.forEach(product => {
+      if (product.name.toLowerCase().includes(materialLower)) {
+        highPriorityProducts.push(product);
+      } else {
+        standardPriorityProducts.push(product);
+      }
+    });
+    console.log(`  Prioritization: ${highPriorityProducts.length} high priority, ${standardPriorityProducts.length} standard priority`);
+  } else {
+    standardPriorityProducts.push(...allProducts);
+  }
+
+  const prioritizedProducts = [...highPriorityProducts, ...standardPriorityProducts];
+  
+  // 2. ITERATE and VERIFY
+  for (let i = 0; i < prioritizedProducts.length; i++) {
+    const product = prioritizedProducts[i];
+    const isHighPriority = i < highPriorityProducts.length;
+    
+    console.log(`\n  🔍 [${isHighPriority ? 'PASS 1: VERIFIED' : 'PASS 2: FALLBACK'}] Processing product ${i + 1}/${prioritizedProducts.length}: "${product.name}"`);
+    
+    const matchedImage = await findMatchingProductImage(
       product.allImages,
       desiredColor,
+      desiredMaterial,
+      product.name,
       category,
       product.apiColor
     );
@@ -929,26 +879,15 @@ export async function searchFashionProduct(
     if (matchedImage !== null) {
       const verifiedProduct = cloneProduct(product);
       verifiedProduct.imageUrl = matchedImage;
-      console.log(`  ✅ PASSED: Verification complete for "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
+      console.log(`  ✅ PASSED: Combined verification complete for "${product.name}"`);
       return verifiedProduct;
     }
     
-    console.log(`  ❌ FAILED: Color verification failed for "${desiredColor}"`);
+    console.log(`  ❌ FAILED: Verification failed for "${product.name}"`);
   }
   
-  // If no verified products, try the first unknown one as last resort
-  if (firstUnknownProduct) {
-    console.warn(`  ⚠️ No verified material matches found. Using unknown fallback.`);
-    return cloneProduct(firstUnknownProduct);
-  }
-  
-  // ALL products failed - use fallback with warning
-  if (fallbackProduct) {
-    console.warn(`  ⚠️ ALL ${allProducts.length} products failed verification`);
-    console.warn(`  ⚠️ Using first product as fallback: ${fallbackProduct.name}`);
-    const fallback = cloneProduct(fallbackProduct);
-    return fallback;
-  }
-  
-  return null;
+  // 3. FINAL FALLBACK: If absolutely nothing matched color+material, 
+  // we return the first product as a last resort (standard app behavior)
+  console.warn(`  ⚠️ ALL ${prioritizedProducts.length} products failed verification. Returning first result as last resort.`);
+  return cloneProduct(allProducts[0]);
 }
