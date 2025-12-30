@@ -105,14 +105,22 @@ export async function verifyProductLocally(
     
     console.log(`      🚀 Local Verification: Analyzing "${productTitle}" via Fashion Engine...`);
     
-    // Check if script exists before spawning
-    const py = spawn(pythonPath, [scriptPath, JSON.stringify({
+    // Pass data via stdin to avoid E2BIG errors with long URLs
+    const inputData = JSON.stringify({
       imageUrl,
       color: desiredColor,
       material: desiredMaterial,
       category,
       productTitle
-    })]);
+    });
+    
+    const py = spawn(pythonPath, [scriptPath], {
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    
+    // Write data to stdin
+    py.stdin.write(inputData);
+    py.stdin.end();
 
     let output = '';
     let errorOutput = '';
@@ -186,11 +194,20 @@ export async function analyzeProductLocally(
     
     console.log(`      🚀 Local Analysis: Detecting attributes for wardrobe item...`);
     
-    const py = spawn(pythonPath, [scriptPath, JSON.stringify({
+    // Pass data via stdin to avoid E2BIG errors with long URLs
+    const inputData = JSON.stringify({
       imageUrl,
       category,
       mode: 'analyze'
-    })]);
+    });
+    
+    const py = spawn(pythonPath, [scriptPath], {
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    
+    // Write data to stdin
+    py.stdin.write(inputData);
+    py.stdin.end();
 
     let output = '';
     let errorOutput = '';

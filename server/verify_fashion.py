@@ -5,12 +5,37 @@ import cv2
 import requests
 from PIL import Image
 from io import BytesIO
-try:
-    from fashion_clip.model import FashionCLIP
-except ImportError:
-    from fashion_clip import FashionCLIP
 from sklearn.cluster import KMeans
 import os
+
+# Import FashionCLIP with multiple fallback strategies
+FashionCLIP = None
+try:
+    # Primary: Try the documented import path
+    from fashion_clip.fashion_clip import FashionCLIP
+except ImportError:
+    try:
+        # Fallback 1: Try from model submodule
+        from fashion_clip.model import FashionCLIP
+    except ImportError:
+        try:
+            # Fallback 2: Try direct import
+            from fashion_clip import FashionCLIP
+        except ImportError:
+            try:
+                # Fallback 3: Try importing the module and accessing the class
+                import fashion_clip
+                FashionCLIP = getattr(fashion_clip, 'FashionCLIP', None)
+                if FashionCLIP is None:
+                    # Try accessing via fashion_clip submodule
+                    fashion_clip_sub = getattr(fashion_clip, 'fashion_clip', None)
+                    if fashion_clip_sub:
+                        FashionCLIP = getattr(fashion_clip_sub, 'FashionCLIP', None)
+            except (ImportError, AttributeError) as e:
+                raise ImportError(f"Could not import FashionCLIP from fashion_clip package: {e}")
+
+if FashionCLIP is None:
+    raise ImportError("Could not import FashionCLIP from fashion_clip package. Please check the package installation.")
 
 # Set logging level for transformers/torch to reduce noise
 os.environ['TRANSFORMERS_VERBOSITY'] = 'error'
@@ -60,11 +85,13 @@ def get_dominant_color(image):
 
 def verify():
     try:
-        if len(sys.argv) < 2:
+        # Read input from stdin to avoid E2BIG errors with long URLs
+        input_data = sys.stdin.read()
+        if not input_data:
             print(json.dumps({"error": "No input data provided"}))
             return
 
-        data = json.loads(sys.argv[1])
+        data = json.loads(input_data)
         img_url = data.get('imageUrl')
         target_color = data.get('color')
         target_material = data.get('material')
