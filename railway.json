@@ -8,6 +8,20 @@
     "startCommand": "npm run server:prod",
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 10
+  },
+  "_comment": "To set up daily inspiration generation cron job:",
+  "_cronSetup": {
+    "note": "Railway cron jobs are configured in the Railway dashboard, not in this file",
+    "steps": [
+      "1. In Railway dashboard, create a new service or use an existing one",
+      "2. Go to Settings → Cron Schedule",
+      "3. Set cron expression to: 0 4 * * * (daily at 4 AM UTC)",
+      "4. Set Start Command to: npm run inspirations:cron",
+      "5. Click 'Run now' button to trigger immediate first run",
+      "6. See RAILWAY_CRON_SETUP.md for detailed instructions"
+    ],
+    "cronExpression": "0 4 * * *",
+    "startCommand": "npm run inspirations:cron"
   }
 }
 

@@ -43,3 +43,4 @@ export const getAnimationConfig = (config: {
   };
 };
 
+

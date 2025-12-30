@@ -108,11 +108,11 @@ async function generateIncomplete(maxRetries: number = 2): Promise<CohortResult[
   );
 
   if (missingCohorts.length === 0) {
-    console.log("✅ All cohorts are already complete! Nothing to generate.");
+    console.log("[CRON] ✅ All cohorts are already complete! Nothing to generate.");
     return [];
   }
 
-  console.log(`\n🎯 Found ${missingCohorts.length} incomplete cohorts to generate\n`);
+  console.log(`\n[CRON] 🎯 Found ${missingCohorts.length} incomplete cohorts to generate\n`);
 
   const results: CohortResult[] = [];
 
@@ -125,7 +125,9 @@ async function generateIncomplete(maxRetries: number = 2): Promise<CohortResult[
     // Retry loop
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       if (attempt > 1) {
-        console.log(`  ↻ Retry ${attempt}/${maxRetries} for ${gender}/${weatherType}/${occasion}`);
+        console.log(`[CRON]   ↻ Retry ${attempt}/${maxRetries} for ${gender}/${weatherType}/${occasion}`);
+      } else {
+        console.log(`[CRON]   Processing ${gender}/${weatherType}/${occasion}...`);
       }
 
       const result = await generateSingleCohort(
@@ -138,9 +140,11 @@ async function generateIncomplete(maxRetries: number = 2): Promise<CohortResult[
       if (result.success) {
         success = true;
         count = result.count;
+        console.log(`[CRON]   ✅ Success: ${gender}/${weatherType}/${occasion} (${count} inspirations)`);
         break;
       } else {
         lastError = result.error;
+        console.log(`[CRON]   ❌ Failed: ${gender}/${weatherType}/${occasion} - ${lastError}`);
         // Wait a bit before retry
         if (attempt < maxRetries) {
           await new Promise(r => setTimeout(r, 2000));
@@ -223,23 +227,30 @@ function printSummary(results: CohortResult[], startTime: number): void {
 }
 
 async function main() {
+  const startTime = Date.now();
+  const timestamp = new Date().toISOString();
+  
   console.log("╔═══════════════════════════════════════════════════════════╗");
   console.log("║     JUJU Daily Inspiration Pre-Generator                   ║");
   console.log("║     Independent Processing + Smart Retry                   ║");
   console.log("╚═══════════════════════════════════════════════════════════╝");
+  console.log(`[CRON] Started at ${timestamp}`);
+  console.log(`[CRON] Environment: ${process.env.NODE_ENV || 'development'}`);
+  console.log(`[CRON] Process ID: ${process.pid}`);
 
   const args = process.argv.slice(2);
   const showStatusOnly = args.includes("--status");
   const force = args.includes("--force");
   const retryFailed = args.includes("--retry-failed");
+  
+  console.log(`[CRON] Mode: ${showStatusOnly ? 'status' : force ? 'force' : retryFailed ? 'retry-failed' : 'incremental'}`);
 
   // Status check mode
   if (showStatusOnly) {
     await showStatus();
+    console.log(`[CRON] Status check completed in ${((Date.now() - startTime) / 1000).toFixed(1)}s`);
     process.exit(0);
   }
-
-  const startTime = Date.now();
 
   try {
     let results: CohortResult[];
@@ -253,22 +264,33 @@ async function main() {
 
     if (results.length > 0) {
       printSummary(results, startTime);
+    } else {
+      console.log("\n[CRON] No cohorts needed generation - all complete");
     }
 
     // Clean up old data
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+    console.log(`[CRON] Cleaning up data older than ${sevenDaysAgo.toISOString().split('T')[0]}`);
     await storage.clearDailyInspirations(sevenDaysAgo);
     await storage.clearOldAssignments(sevenDaysAgo);
-    console.log("🧹 Cleaned up data older than 7 days");
+    console.log("[CRON] ✅ Cleaned up data older than 7 days");
 
     // Show final status
     await showStatus();
 
     const failedCount = results.filter(r => !r.success).length;
+    const totalDuration = ((Date.now() - startTime) / 1000).toFixed(1);
+    console.log(`[CRON] Completed in ${totalDuration}s with ${failedCount} failures`);
+    console.log(`[CRON] Exiting with code ${failedCount > 0 ? 1 : 0}`);
     process.exit(failedCount > 0 ? 1 : 0);
   } catch (error) {
-    console.error("\n❌ Fatal error:", error);
+    const errorDuration = ((Date.now() - startTime) / 1000).toFixed(1);
+    console.error(`\n[CRON] ❌ Fatal error after ${errorDuration}s:`, error);
+    if (error instanceof Error) {
+      console.error(`[CRON] Error message: ${error.message}`);
+      console.error(`[CRON] Error stack: ${error.stack}`);
+    }
     process.exit(1);
   }
 }

@@ -21,6 +21,8 @@
     "db:push": "drizzle-kit push",
     "check:env": "node scripts/check-env.js",
     "migrate:replit": "tsx scripts/migrate-replit-data.ts",
+    "inspirations:cron": "tsx server/preGenerateAllInspirations.ts",
+    "inspirations:generate": "tsx server/preGenerateAllInspirations.ts",
     "lint": "npx expo lint",
     "lint:fix": "npx expo lint --fix",
     "check:types": "tsc --noEmit",

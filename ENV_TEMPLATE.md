@@ -80,3 +80,4 @@ EXPO_PUBLIC_LOCAL_IP=192.168.1.100
 4. Never commit `.env` to git (it's in `.gitignore`)
 
 
+
