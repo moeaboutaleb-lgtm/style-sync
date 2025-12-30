@@ -38,14 +38,15 @@ RUN python3.11 -m venv /app/.venv \
 
 # Pre-download the Fashion-CLIP weights during build to save time at runtime
 # This also validates that the environment is set up correctly
-RUN /app/.venv/bin/python3 -c "import sys; \
-try: \
-    from fashion_clip.model import FashionCLIP; \
-    print('Imported from fashion_clip.model'); \
-except ImportError: \
-    from fashion_clip import FashionCLIP; \
-    print('Imported from fashion_clip'); \
-FashionCLIP('fashion-clip')"
+RUN /app/.venv/bin/python3 << 'EOF'
+try:
+    from fashion_clip.model import FashionCLIP
+    print('Imported from fashion_clip.model')
+except ImportError:
+    from fashion_clip import FashionCLIP
+    print('Imported from fashion_clip')
+FashionCLIP('fashion-clip')
+EOF
 
 # Copy application code
 COPY . .
