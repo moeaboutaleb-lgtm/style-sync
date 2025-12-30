@@ -9,7 +9,7 @@ import { z } from "zod";
 import { fromZodError } from "zod-validation-error";
 import { load } from "cheerio";
 import fetch from "node-fetch";
-import { searchFashionProduct, analyzeProductLocally } from "./fashionProductSearch";
+import { searchFashionProduct } from "./fashionProductSearch";
 import { getUserDailyInspirations, checkAndGenerateIfNeeded, getWeatherTypeFromConditions } from "./inspirationService";
 import { getWeather } from "./weatherService";
 
@@ -1207,29 +1207,95 @@ REQUIREMENTS:
   // Analyze clothing image with AI
   app.post("/api/analyze-clothing", isAuthenticated, async (req: any, res) => {
     try {
-      console.log("Received image analysis request via Local Fashion Engine");
+      console.log("Received image analysis request");
+      console.log("Request body keys:", Object.keys(req.body || {}));
+      console.log("Image data length:", req.body?.image?.length || 0);
+      
       const { image } = analyzeClothingSchema.parse(req.body);
       
-      const analysis = await analyzeProductLocally(image);
-      
-      if (!analysis) {
-        return res.status(500).json({ error: "Local analysis failed" });
+      if (!openaiDirect) {
+        console.error("Direct OpenAI API not configured");
+        return res.status(503).json({ error: "Image analysis service not configured. Please add OPENAI_API_KEY." });
       }
 
-      console.log("Successfully analyzed clothing locally:", analysis);
+      console.log("Starting AI clothing analysis with direct OpenAI API...");
+      const systemPrompt = `You are a fashion expert assistant that analyzes clothing images. 
+      
+Analyze the clothing item in the image and extract:
+1. Item name (be specific, e.g., "Black leather jacket", "Blue denim jeans", "White canvas sneakers")
+2. Category (must be one of: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses)
+3. Color (the primary/dominant color, e.g., "Black", "Navy", "White", "Beige", "Red", "Blue", "Green", "Brown", "Grey", "Pink", "Purple", "Orange", "Yellow", "Cream", "Burgundy", "Olive", "Tan", "Coral", "Teal", "Gold", "Silver", "Multicolor")
+4. Materials (list all visible materials, e.g., ["Cotton", "Denim", "Leather", "Wool"])
+
+Respond ONLY with valid JSON in this exact format:
+{
+  "name": "descriptive item name",
+  "category": "category from the list",
+  "color": "primary color",
+  "materials": ["material1", "material2"]
+}`;
+
+      const completion = await openaiDirect.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "system",
+            content: systemPrompt
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "image_url",
+                image_url: { url: image }
+              },
+              {
+                type: "text",
+                text: "Analyze this clothing item and provide the name, category, and materials."
+              }
+            ]
+          }
+        ],
+        max_tokens: 500,
+        temperature: 0.3,
+      });
+
+      const responseText = completion.choices[0]?.message?.content || "{}";
+      console.log("AI clothing analysis response:", responseText);
+      
+      let analysisResult;
+      try {
+        const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          analysisResult = JSON.parse(jsonMatch[0]);
+        } else {
+          console.error("No JSON found in AI response");
+          throw new Error("No JSON found in response");
+        }
+      } catch (parseError) {
+        console.error("Failed to parse AI response:", parseError);
+        console.error("Raw response was:", responseText);
+        return res.status(500).json({ 
+          error: "Failed to parse AI analysis"
+        });
+      }
+
+      console.log("Successfully analyzed clothing:", analysisResult);
       res.json({
-        name: `Detected ${analysis.color} ${analysis.material} ${analysis.category || ''}`.trim(),
-        category: analysis.category || "Tops",
-        color: analysis.color || null,
-        materials: analysis.material ? [analysis.material] : [],
+        name: analysisResult.name || "Unknown Item",
+        category: analysisResult.category || "Tops",
+        color: analysisResult.color || null,
+        materials: Array.isArray(analysisResult.materials) ? analysisResult.materials : [],
       });
     } catch (error) {
       if (error instanceof z.ZodError) {
         const validationError = fromZodError(error);
+        console.error("Validation error:", validationError.message);
         return res.status(422).json({ error: validationError.message });
       }
-      console.error("Error analyzing clothing locally:", error);
-      res.status(500).json({ error: "Failed to analyze clothing image locally" });
+      console.error("Error analyzing clothing:", error);
+      console.error("Error stack:", error instanceof Error ? error.stack : "No stack trace");
+      res.status(500).json({ error: "Failed to analyze clothing image" });
     }
   });
 
