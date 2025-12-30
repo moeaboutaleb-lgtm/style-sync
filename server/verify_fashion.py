@@ -19,39 +19,17 @@ warnings.filterwarnings('ignore', message='.*use_fast.*')
 os.environ['TRANSFORMERS_VERBOSITY'] = 'error'
 os.environ['TOKENIZERS_PARALLELISM'] = 'false'
 
-# Import FashionCLIP with multiple fallback strategies
-FashionCLIP = None
-import_error = None
-
+# Import OpenCLIP
 try:
-    # Primary: Try the documented import path
-    from fashion_clip.fashion_clip import FashionCLIP
-except ImportError as e1:
-    import_error = str(e1)
-    try:
-        # Fallback 1: Try from model submodule
-        from fashion_clip.model import FashionCLIP
-    except ImportError as e2:
-        try:
-            # Fallback 2: Try direct import
-            from fashion_clip import FashionCLIP
-        except ImportError as e3:
-            try:
-                # Fallback 3: Try importing the module and accessing the class
-                import fashion_clip
-                FashionCLIP = getattr(fashion_clip, 'FashionCLIP', None)
-                if FashionCLIP is None:
-                    # Try accessing via fashion_clip submodule
-                    fashion_clip_sub = getattr(fashion_clip, 'fashion_clip', None)
-                    if fashion_clip_sub:
-                        FashionCLIP = getattr(fashion_clip_sub, 'FashionCLIP', None)
-            except (ImportError, AttributeError) as e4:
-                import_error = f"All import attempts failed. Last error: {e4}"
-
-if FashionCLIP is None:
-    error_msg = f"Could not import FashionCLIP from fashion_clip package. {import_error or 'Unknown error'}"
+    import open_clip
+    import torch
+except ImportError as e:
+    error_msg = f"Could not import open_clip or torch: {e}"
     print(json.dumps({"error": error_msg}), file=sys.stderr)
     sys.exit(1)
+
+# Initialize device (CPU for Railway deployment)
+device = torch.device('cpu')
 
 # Pre-defined color map for CV distance calculation (RGB)
 COLOR_MAP = {
@@ -164,14 +142,17 @@ def verify():
                     min_dist = dist
                     best_color = name
             
-            print(f"Step 2: Initializing Fashion-CLIP model...", file=sys.stderr)
-            # 2. Detect material & category (Fashion-CLIP)
+            print(f"Step 2: Initializing OpenCLIP model...", file=sys.stderr)
+            # 2. Detect material & category (OpenCLIP)
             try:
-                fclip = FashionCLIP('fashion-clip')
+                model, preprocess, tokenizer = open_clip.create_model_and_transforms('ViT-B-32', pretrained='openai')
+                model = model.to(device)
+                model.eval()
                 print("Step 3: Model loaded, encoding image...", file=sys.stderr)
             except Exception as e:
-                error_msg = f"Failed to initialize FashionCLIP: {e}"
-                print(json.dumps({"error": error_msg}), file=sys.stderr)
+                import traceback
+                error_details = f"Failed to initialize OpenCLIP: {e}\n{traceback.format_exc()}"
+                print(json.dumps({"error": error_details}), file=sys.stderr)
                 sys.exit(1)
             
             material_candidates = ["cotton", "linen", "leather", "silk", "wool", "polyester", "denim", "mesh", "suede", "knit"]
@@ -183,27 +164,37 @@ def verify():
             
             try:
                 print("Step 4: Encoding image...", file=sys.stderr)
-                image_embeddings = fclip.encode_images([img], batch_size=1)
-                image_embeddings = image_embeddings / np.linalg.norm(image_embeddings, axis=1, keepdims=True)
+                # Preprocess and encode image
+                image_tensor = preprocess(img).unsqueeze(0).to(device)
+                with torch.no_grad():
+                    image_features = model.encode_image(image_tensor)
+                    image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+                image_features_np = image_features.cpu().numpy()
                 
                 # Material detection
                 print("Step 5: Detecting material...", file=sys.stderr)
-                mat_embeddings = fclip.encode_text(mat_prompts, batch_size=len(mat_prompts))
-                mat_embeddings = mat_embeddings / np.linalg.norm(mat_embeddings, axis=1, keepdims=True)
-                mat_similarities = (image_embeddings @ mat_embeddings.T).flatten()
+                text_tokens = tokenizer(mat_prompts).to(device)
+                with torch.no_grad():
+                    text_features = model.encode_text(text_tokens)
+                    text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+                text_features_np = text_features.cpu().numpy()
+                mat_similarities = (image_features_np @ text_features_np.T).flatten()
                 best_mat_idx = np.argmax(mat_similarities)
                 
                 # Category detection
                 print("Step 6: Detecting category...", file=sys.stderr)
-                cat_embeddings = fclip.encode_text(cat_prompts, batch_size=len(cat_prompts))
-                cat_embeddings = cat_embeddings / np.linalg.norm(cat_embeddings, axis=1, keepdims=True)
-                cat_similarities = (image_embeddings @ cat_embeddings.T).flatten()
+                cat_tokens = tokenizer(cat_prompts).to(device)
+                with torch.no_grad():
+                    cat_features = model.encode_text(cat_tokens)
+                    cat_features = cat_features / cat_features.norm(dim=-1, keepdim=True)
+                cat_features_np = cat_features.cpu().numpy()
+                cat_similarities = (image_features_np @ cat_features_np.T).flatten()
                 best_cat_idx = np.argmax(cat_similarities)
                 
                 print("Step 7: Analysis complete!", file=sys.stderr)
             except Exception as e:
                 import traceback
-                error_details = f"Failed to encode with FashionCLIP: {e}\n{traceback.format_exc()}"
+                error_details = f"Failed to encode with OpenCLIP: {e}\n{traceback.format_exc()}"
                 print(json.dumps({"error": error_details}), file=sys.stderr)
                 sys.exit(1)
             
@@ -239,16 +230,18 @@ def verify():
             results["color_match"] = bool(distance < 130)
             results["details"]["color_distance"] = float(distance)
 
-        # 2. Material Verification (Fashion-CLIP)
+        # 2. Material Verification (OpenCLIP)
         if target_material:
-            # Initialize Fashion-CLIP (weights should be pre-cached)
-            print(f"Initializing Fashion-CLIP for material verification...", file=sys.stderr)
+            # Initialize OpenCLIP (weights should be pre-cached)
+            print(f"Initializing OpenCLIP for material verification...", file=sys.stderr)
             try:
-                fclip = FashionCLIP('fashion-clip')
+                model, preprocess, tokenizer = open_clip.create_model_and_transforms('ViT-B-32', pretrained='openai')
+                model = model.to(device)
+                model.eval()
                 print("Model loaded, encoding...", file=sys.stderr)
             except Exception as e:
                 import traceback
-                error_details = f"Failed to initialize FashionCLIP: {e}\n{traceback.format_exc()}"
+                error_details = f"Failed to initialize OpenCLIP: {e}\n{traceback.format_exc()}"
                 print(json.dumps({"error": error_details}), file=sys.stderr)
                 sys.exit(1)
             
@@ -273,13 +266,22 @@ def verify():
                 candidates.append(f"a photo of fabric {category}")
 
             try:
-                image_embeddings = fclip.encode_images([img], batch_size=1)
-                text_embeddings = fclip.encode_text(candidates, batch_size=len(candidates))
+                # Encode image
+                image_tensor = preprocess(img).unsqueeze(0).to(device)
+                with torch.no_grad():
+                    image_features = model.encode_image(image_tensor)
+                    image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+                image_features_np = image_features.cpu().numpy()
                 
-                # Normalize and calculate cosine similarity
-                image_embeddings = image_embeddings / np.linalg.norm(image_embeddings, axis=1, keepdims=True)
-                text_embeddings = text_embeddings / np.linalg.norm(text_embeddings, axis=1, keepdims=True)
-                similarities = (image_embeddings @ text_embeddings.T).flatten()
+                # Encode text candidates
+                text_tokens = tokenizer(candidates).to(device)
+                with torch.no_grad():
+                    text_features = model.encode_text(text_tokens)
+                    text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+                text_features_np = text_features.cpu().numpy()
+                
+                # Calculate cosine similarity
+                similarities = (image_features_np @ text_features_np.T).flatten()
                 
                 # Check if the target material (index 0) has the highest similarity
                 best_match_idx = np.argmax(similarities)
@@ -289,7 +291,7 @@ def verify():
                 print(f"Material verification complete: match={results['material_match']}", file=sys.stderr)
             except Exception as e:
                 import traceback
-                error_details = f"Failed to encode with FashionCLIP: {e}\n{traceback.format_exc()}"
+                error_details = f"Failed to encode with OpenCLIP: {e}\n{traceback.format_exc()}"
                 print(json.dumps({"error": error_details}), file=sys.stderr)
                 sys.exit(1)
 
