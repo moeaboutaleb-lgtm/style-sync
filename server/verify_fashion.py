@@ -1,5 +1,6 @@
 import sys
 import json
+import base64
 import numpy as np
 import cv2
 import requests
@@ -95,6 +96,28 @@ def get_dominant_color(image):
     
     return dominant_color.tolist()
 
+def load_image_from_url_or_data(img_url: str) -> Image.Image:
+    """Load image from either HTTP URL or data URL"""
+    if img_url.startswith('data:'):
+        # Handle data URL: data:image/jpeg;base64,<base64_data>
+        # Split on first comma (header separator)
+        if ',' not in img_url:
+            raise ValueError("Invalid data URL format: missing comma separator")
+        header, encoded = img_url.split(',', 1)
+        # Validate it's a base64 data URL
+        if ';base64' not in header:
+            raise ValueError(f"Unsupported data URL format (expected base64): {header[:50]}")
+        try:
+            image_data = base64.b64decode(encoded)
+        except Exception as e:
+            raise ValueError(f"Failed to decode base64 data: {e}")
+        return Image.open(BytesIO(image_data))
+    else:
+        # Handle regular HTTP URL
+        response = requests.get(img_url, timeout=10)
+        response.raise_for_status()
+        return Image.open(BytesIO(response.content))
+
 def verify():
     try:
         # Read input from stdin to avoid E2BIG errors with long URLs
@@ -119,13 +142,11 @@ def verify():
             print(json.dumps({"error": "No imageUrl provided"}), file=sys.stderr)
             sys.exit(1)
 
-        # Load image from URL
+        # Load image from URL or data URL
         try:
-            response = requests.get(img_url, timeout=10)
-            response.raise_for_status()
-            img = Image.open(BytesIO(response.content))
+            img = load_image_from_url_or_data(img_url)
         except Exception as e:
-            print(json.dumps({"error": f"Failed to load image from URL: {e}"}), file=sys.stderr)
+            print(json.dumps({"error": f"Failed to load image: {e}"}), file=sys.stderr)
             sys.exit(1)
         
         if mode == 'analyze':
@@ -215,7 +236,7 @@ def verify():
             distance = np.sqrt(np.sum((np.array(detected_rgb) - np.array(target_rgb))**2))
             
             # Threshold for matching (120 is generally safe for wide color categories)
-            results["color_match"] = distance < 130
+            results["color_match"] = bool(distance < 130)
             results["details"]["color_distance"] = float(distance)
 
         # 2. Material Verification (Fashion-CLIP)
@@ -262,7 +283,7 @@ def verify():
                 
                 # Check if the target material (index 0) has the highest similarity
                 best_match_idx = np.argmax(similarities)
-                results["material_match"] = best_match_idx == 0
+                results["material_match"] = bool(best_match_idx == 0)
                 results["details"]["material_similarities"] = similarities.tolist()
                 results["details"]["best_match"] = candidates[best_match_idx]
                 print(f"Material verification complete: match={results['material_match']}", file=sys.stderr)
