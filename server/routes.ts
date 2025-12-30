@@ -268,24 +268,24 @@ async function searchProductWithRetry(
   // ATTEMPT 1: Full search with style + material + color + item name
   const fullSearch = buildSearchQuery(itemName);
   console.log(`  [1] Searching with style+material+color: "${fullSearch}"`);
-  let product = await searchFashionProduct(fullSearch, category, gender, color);
+  let product = await searchFashionProduct(fullSearch, category, gender, color, material);
   if (product) return product;
   
   // ATTEMPT 2: Material + color + item name (without style)
   const materialColorSearch = buildSearchQuery(itemName, true, true, false);
   console.log(`  [2] Searching with material+color: "${materialColorSearch}"`);
-  product = await searchFashionProduct(materialColorSearch, category, gender, color);
+  product = await searchFashionProduct(materialColorSearch, category, gender, color, material);
   if (product) return product;
   
   // ATTEMPT 3: Color + item name only
   const colorSearch = buildSearchQuery(itemName, true, false, false);
   console.log(`  [3] Searching with color only: "${colorSearch}"`);
-  product = await searchFashionProduct(colorSearch, category, gender, color);
+  product = await searchFashionProduct(colorSearch, category, gender, color, material);
   if (product) return product;
   
-  // ATTEMPT 4: Just item name with color verification
+  // ATTEMPT 4: Just item name with verification
   console.log(`  [4] Searching with item name: "${itemName}"`);
-  product = await searchFashionProduct(itemName, category, gender, color);
+  product = await searchFashionProduct(itemName, category, gender, color, material);
   if (product) return product;
 
   // ATTEMPT 5: Style-specific generic search
@@ -307,21 +307,21 @@ async function searchProductWithRetry(
     : `${genderTerm} ${color || ''} ${categoryTerm}`.trim();
   
   console.log(`  [5] Style-specific generic: "${genericSearch}"`);
-  product = await searchFashionProduct(genericSearch, category, gender, color);
+  product = await searchFashionProduct(genericSearch, category, gender, color, material);
   if (product) return product;
   
   // ATTEMPT 6: Simple color + category (most likely to find products)
   if (color) {
     const simpleColorSearch = `${genderTerm} ${color} ${categoryMap[category] || category.toLowerCase()}`;
     console.log(`  [6] Simple color search: "${simpleColorSearch}"`);
-    product = await searchFashionProduct(simpleColorSearch, category, gender, color);
+    product = await searchFashionProduct(simpleColorSearch, category, gender, color, material);
     if (product) return product;
   }
   
   // FINAL FALLBACK: Just category
   const ultraSimpleSearch = `${genderTerm} ${categoryMap[category] || category.toLowerCase()}`;
   console.log(`  [7] Ultra-simple fallback: "${ultraSimpleSearch}"`);
-  product = await searchFashionProduct(ultraSimpleSearch, category, gender, color);
+  product = await searchFashionProduct(ultraSimpleSearch, category, gender, color, material);
   
   return product;
 }

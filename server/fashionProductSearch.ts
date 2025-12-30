@@ -30,6 +30,7 @@ export interface FashionProduct {
   buyUrl: string;
   category: string;
   apiColor?: string;  // Color metadata from API response (ASOS Colour or Real-Time product_attributes.Color)
+  apiMaterial?: string; // Material metadata from API response (Real-Time product_attributes.Material)
 }
 
 // In-memory cache for API results (6 hour TTL)
@@ -205,6 +206,7 @@ function cloneProduct(product: FashionProduct): FashionProduct {
     buyUrl: product.buyUrl,
     category: product.category,
     apiColor: product.apiColor,
+    apiMaterial: product.apiMaterial,
   };
 }
 
@@ -244,6 +246,64 @@ const COLOR_KEYWORDS: Record<string, string[]> = {
   cream: ['cream', 'crème', 'crema'],
 };
 
+// Material keywords for smart matching and conflict detection
+const MATERIAL_KEYWORDS: Record<string, string[]> = {
+  mesh: ['mesh', 'knit', 'synthetic', 'breathable', 'textile', 'nylon', 'polyester'],
+  leather: ['leather', 'bovine', 'skin', 'suede', 'calfskin', 'lambskin', 'grain'],
+  cotton: ['cotton', 'canvas', 'denim', 'jersey', 'twill'],
+  wool: ['wool', 'cashmere', 'merino', 'knitwear'],
+  silk: ['silk', 'satin', 'chiffon'],
+  linen: ['linen', 'flax'],
+  rubber: ['rubber', 'gum'],
+};
+
+/**
+ * Tiered material verification logic:
+ * 1. Check Metadata match
+ * 2. Check Title match
+ * 3. Check for Conflicts (e.g. requested mesh but found leather)
+ */
+function verifyMaterialMatch(
+  productName: string,
+  apiMaterial: string | undefined,
+  desiredMaterial: string
+): { isMatch: boolean; isConflict: boolean; reason: string } {
+  const normalizedDesired = desiredMaterial.toLowerCase().trim();
+  const normalizedName = productName.toLowerCase();
+  const normalizedMeta = (apiMaterial || "").toLowerCase();
+  
+  const keywords = MATERIAL_KEYWORDS[normalizedDesired] || [normalizedDesired];
+  
+  // 1. Check Metadata for Match
+  for (const kw of keywords) {
+    if (normalizedMeta.includes(kw)) {
+      return { isMatch: true, isConflict: false, reason: `Verified match: Found "${kw}" in metadata` };
+    }
+  }
+  
+  // 2. Check Title for Match
+  for (const kw of keywords) {
+    if (normalizedName.includes(kw)) {
+      return { isMatch: true, isConflict: false, reason: `Verified match: Found "${kw}" in title` };
+    }
+  }
+  
+  // 3. Check for Conflicts (Requested X, found Y)
+  // If user wants mesh, but metadata or title says leather, it's a conflict
+  for (const [materialGroup, conflictKeywords] of Object.entries(MATERIAL_KEYWORDS)) {
+    if (materialGroup === normalizedDesired) continue; // Don't conflict with yourself
+    
+    for (const kw of conflictKeywords) {
+      if (normalizedMeta.includes(kw) || normalizedName.includes(kw)) {
+        // Special case: "leather trim" might be okay, but "100% leather" is not.
+        // For now, we lean toward strictness to solve the user's issue.
+        return { isMatch: false, isConflict: true, reason: `Conflict: Requested "${normalizedDesired}" but found "${kw}"` };
+      }
+    }
+  }
+  
+  return { isMatch: false, isConflict: false, reason: "Unknown: No explicit match or conflict found" };
+}
 
 /**
  * Helper function to check if two colors match using shared vocabulary
@@ -742,6 +802,17 @@ async function searchRealTimeProductsAll(query: string, category: string, gender
         || product.color 
         || product.Color
         || undefined;
+
+      // Extract material with diagnostic logging
+      const apiMaterial = product.product_attributes?.Material
+        || product.product_attributes?.Fabric
+        || product.product_attributes?.Composition
+        || product.product_attributes?.['Material Composition']
+        || undefined;
+      
+      console.log(`\n🔍 DIAGNOSTIC - Product: "${product.product_title}"`);
+      console.log(`  - Attributes:`, JSON.stringify(product.product_attributes || {}, null, 2));
+      console.log(`  - Extracted Material: ${apiMaterial || 'None'}`);
       
       results.push({
         name: product.product_title || query,
@@ -752,6 +823,7 @@ async function searchRealTimeProductsAll(query: string, category: string, gender
         buyUrl: product.offer?.offer_page_url || product.product_page_url || "",
         category: category,
         apiColor: apiColor,
+        apiMaterial: apiMaterial,
       });
     }
     
@@ -766,16 +838,17 @@ export async function searchFashionProduct(
   itemName: string,
   category: string,
   gender: "male" | "female",
-  desiredColor?: string
+  desiredColor?: string,
+  desiredMaterial?: string
 ): Promise<FashionProduct | null> {
   if (!RAPIDAPI_KEY) {
     console.warn("RAPIDAPI_KEY not configured - product search disabled");
     return null;
   }
 
-  // When color is specified, we need to search fresh and try multiple products
-  // Only use cache when no color is specified
-  if (!desiredColor) {
+  // When color or material is specified, we need to search fresh and try multiple products
+  // Only use cache when no specifics are specified
+  if (!desiredColor && !desiredMaterial) {
     const cached = getCachedProduct(itemName, category, gender);
     if (cached !== undefined) {
       if (cached === null) {
@@ -815,19 +888,37 @@ export async function searchFashionProduct(
     return cloneProduct(firstProduct);
   }
   
-  // ITERATE through ALL products until we find one that passes color verification
+  // ITERATE through ALL products until we find one that passes material AND color verification
   let fallbackProduct: FashionProduct | null = null;
+  let firstUnknownProduct: FashionProduct | null = null;
   
   for (let i = 0; i < allProducts.length; i++) {
     const product = allProducts[i];
-    console.log(`  🔍 Checking product ${i + 1}/${allProducts.length}: "${product.name}"`);
+    console.log(`\n  🔍 Processing product ${i + 1}/${allProducts.length}: "${product.name}"`);
     
-    // Save first product as fallback
-    if (i === 0) {
-      fallbackProduct = product;
+    // 1. MATERIAL VERIFICATION (Fast)
+    if (desiredMaterial) {
+      const { isMatch, isConflict, reason } = verifyMaterialMatch(
+        product.name, 
+        product.apiMaterial, 
+        desiredMaterial
+      );
+      
+      console.log(`    🧪 Material Validation: ${reason}`);
+      
+      if (isConflict) {
+        console.log(`    ✗ STRICT REJECT: Material conflict detected. Skipping.`);
+        continue;
+      }
+      
+      if (!isMatch) {
+        if (!firstUnknownProduct) firstUnknownProduct = product;
+        console.log(`    ⚠️ UNKNOWN: No explicit material match. Will keep as lower priority.`);
+        // We don't skip yet, we check color, but we prefer verified matches
+      }
     }
-    
-    // Try to find a color-matching image for this product
+
+    // 2. COLOR VERIFICATION (Slow)
     const matchedImage = await findColorMatchingImage(
       product.allImages,
       desiredColor,
@@ -835,21 +926,25 @@ export async function searchFashionProduct(
       product.apiColor
     );
     
-    // If color verification passed (returned a matching image)
     if (matchedImage !== null) {
       const verifiedProduct = cloneProduct(product);
       verifiedProduct.imageUrl = matchedImage;
-      console.log(`  ✅ Product ${i + 1} PASSED color verification for "${desiredColor}"`);
-      console.log(`  ✓ Found: ${verifiedProduct.name}`);
+      console.log(`  ✅ PASSED: Verification complete for "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
       return verifiedProduct;
     }
     
-    console.log(`  ❌ Product ${i + 1} FAILED color verification for "${desiredColor}" - trying next...`);
+    console.log(`  ❌ FAILED: Color verification failed for "${desiredColor}"`);
   }
   
-  // ALL products failed color verification - use fallback with warning
+  // If no verified products, try the first unknown one as last resort
+  if (firstUnknownProduct) {
+    console.warn(`  ⚠️ No verified material matches found. Using unknown fallback.`);
+    return cloneProduct(firstUnknownProduct);
+  }
+  
+  // ALL products failed - use fallback with warning
   if (fallbackProduct) {
-    console.warn(`  ⚠️ ALL ${allProducts.length} products failed color verification for "${desiredColor}"`);
+    console.warn(`  ⚠️ ALL ${allProducts.length} products failed verification`);
     console.warn(`  ⚠️ Using first product as fallback: ${fallbackProduct.name}`);
     const fallback = cloneProduct(fallbackProduct);
     return fallback;
