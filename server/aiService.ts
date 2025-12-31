@@ -16,6 +16,26 @@ const CF_API_TOKEN = process.env.CF_API_TOKEN;
 const TOGETHER_API_KEY = process.env.TOGETHER_API_KEY;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
 
+// Valid categories from schema
+const VALID_CATEGORIES = ['Tops', 'Bottoms', 'Shoes', 'Outerwear', 'Accessories', 'Dresses'] as const;
+
+// Validator - returns the category if valid, null if invalid or doesn't match our list
+function validateCategory(category: string | undefined | null): string | null {
+  if (!category) return null;
+  
+  // Check exact match (case-insensitive)
+  const match = VALID_CATEGORIES.find(
+    valid => valid.toLowerCase() === category.toLowerCase()
+  );
+  
+  if (match) {
+    return match; // Return the properly cased version
+  }
+  
+  console.warn(`AI returned invalid category "${category}". User will need to select category manually.`);
+  return null;
+}
+
 let anthropic: Anthropic | null = null;
 if (ANTHROPIC_API_KEY) {
   anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
@@ -299,7 +319,7 @@ async function generateOutfitsWithOpenAI(
 
 export interface ClothingAnalysis {
   name: string;
-  category: string;
+  category: string | null;  // Nullable - user must select if AI can't determine
   color: string | null;
   materials: string[];
 }
@@ -367,7 +387,22 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
     throw new Error('Invalid image data: too short or empty');
   }
   
-  const prompt = `Analyze this clothing item. Provide: name, category (Tops/Bottoms/Shoes/Outerwear/Accessories/Dresses), primary color, materials. JSON format: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
+  const prompt = `Analyze this clothing item in detail.
+
+For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
+
+For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- If the item doesn't clearly fit any of these categories, return null
+- Use the exact spelling and capitalization from the list above
+
+Required fields:
+- name: Very detailed description with color, style, pattern, material type, and key features
+- category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
+- color: Primary dominant color or null
+- materials: Array of materials
+
+Return ONLY valid JSON in this exact format:
+{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"]}`;
 
   try {
     // Try with byte array format (Uint8Array converted to regular array)
@@ -435,10 +470,12 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
     
     const analysis = {
       name: parsed.name || "Unknown Item",
-      category: parsed.category || "Tops",
+      category: validateCategory(parsed.category),
       color: parsed.color || null,
       materials: Array.isArray(parsed.materials) ? parsed.materials : []
     };
+    
+    console.log('Cloudflare analysis result:', { name: analysis.name, category: analysis.category });
     
     await trackMetric("cloudflare", "image_analysis", true, responseTime);
     
@@ -455,7 +492,22 @@ async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Pr
   fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:390',message:'Together AI analysis entry',data:{imageBase64Length:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),hasTogetherKey:!!TOGETHER_API_KEY,startTime},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
   // #endregion
   try {
-    const prompt = `Analyze this clothing item. Return JSON: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
+    const prompt = `Analyze this clothing item in detail.
+
+For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
+
+For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- If the item doesn't clearly fit any of these categories, return null
+- Use the exact spelling and capitalization from the list above
+
+Required fields:
+- name: Very detailed description with color, style, pattern, material type, and key features
+- category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
+- color: Primary dominant color or null
+- materials: Array of materials
+
+Return ONLY valid JSON:
+{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"]}`;
 
     const response = await fetch("https://api.together.xyz/v1/chat/completions", {
       method: "POST",
@@ -509,10 +561,12 @@ async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Pr
     
     const analysis = {
       name: parsed.name || "Unknown Item",
-      category: parsed.category || "Tops",
+      category: validateCategory(parsed.category),
       color: parsed.color || null,
       materials: Array.isArray(parsed.materials) ? parsed.materials : []
     };
+    
+    console.log('Together AI analysis result:', { name: analysis.name, category: analysis.category });
     
     await trackMetric("together", "image_analysis", true, responseTime, tokensUsed);
     
@@ -531,7 +585,19 @@ async function analyzeWithOpenAI(imageBase64: string, startTime: number): Promis
     const completion = await openaiDirect.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
-        { role: "system", content: `Analyze clothing and return JSON: {"name": "...", "category": "...", "color": "...", "materials": [...]}` },
+        { 
+          role: "system", 
+          content: `You are a fashion expert that analyzes clothing images with great detail.
+
+For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
+
+For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- If the item doesn't clearly fit any of these categories, return null
+- Use the exact spelling and capitalization from the list above
+
+Return ONLY valid JSON:
+{"name": "detailed descriptive name", "category": "Tops or Bottoms or Shoes or Outerwear or Accessories or Dresses or null", "color": "primary color or null", "materials": ["material1", "material2"]}` 
+        },
         {
           role: "user",
           content: [
@@ -555,10 +621,12 @@ async function analyzeWithOpenAI(imageBase64: string, startTime: number): Promis
     
     const analysis = {
       name: parsed.name || "Unknown Item",
-      category: parsed.category || "Tops",
+      category: validateCategory(parsed.category),
       color: parsed.color || null,
       materials: Array.isArray(parsed.materials) ? parsed.materials : []
     };
+    
+    console.log('OpenAI analysis result:', { name: analysis.name, category: analysis.category });
     
     await trackMetric("openai", "image_analysis", true, responseTime, tokensUsed);
     
