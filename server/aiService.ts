@@ -341,10 +341,9 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
   fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:339',message:'Cloudflare analysis entry',data:{imageBase64Length:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),startTime},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
   // #endregion
   
-  // CRITICAL: Convert data URI to Buffer and re-encode to base64
-  // This ensures the encoding matches exactly what fetchImageAsBase64 produces
-  // which works in verifyWithCloudflare
-  let base64Data: string;
+  // NEW APPROACH: Convert data URI to array of byte values (Uint8Array approach)
+  // Cloudflare may expect raw byte array instead of base64 string
+  let imageArray: number[];
   try {
     // Extract base64 from data URI
     const base64Match = imageBase64.match(/^data:image\/\w+;base64,(.+)$/);
@@ -352,39 +351,33 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
       throw new Error('Invalid data URI format');
     }
     
-    // Convert base64 string to Buffer, then back to base64
-    // This normalizes the encoding to match fetchImageAsBase64 format
+    // Convert base64 to Buffer, then to array of bytes
     const buffer = Buffer.from(base64Match[1], 'base64');
-    base64Data = buffer.toString('base64');
+    imageArray = Array.from(buffer);
     
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:350',message:'Cloudflare base64 re-encoded from buffer',data:{originalBase64Length:base64Match[1]?.length,reencodedBase64Length:base64Data?.length,bufferLength:buffer?.length,base64Preview:base64Data?.substring(0,50)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'M'})}).catch(()=>{});
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:350',message:'Cloudflare image converted to byte array',data:{originalBase64Length:base64Match[1]?.length,bufferLength:buffer?.length,arrayLength:imageArray?.length,firstBytes:imageArray?.slice(0,10),lastBytes:imageArray?.slice(-10)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'N'})}).catch(()=>{});
     // #endregion
   } catch (error: any) {
     throw new Error(`Failed to process image data: ${error.message}`);
   }
   
-  // Validate base64 string
-  if (!base64Data || base64Data.length < 100) {
-    throw new Error('Invalid base64 image data: too short or empty');
+  // Validate array
+  if (!imageArray || imageArray.length < 100) {
+    throw new Error('Invalid image data: too short or empty');
   }
-  
-  // #region agent log
-  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:360',message:'Cloudflare base64 data validated',data:{base64DataLength:base64Data?.length,isValidBase64:/^[A-Za-z0-9+/=]+$/.test(base64Data)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'M'})}).catch(()=>{});
-  // #endregion
   
   const prompt = `Analyze this clothing item. Provide: name, category (Tops/Bottoms/Shoes/Outerwear/Accessories/Dresses), primary color, materials. JSON format: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
 
   try {
-    // Use same format as verifyWithCloudflare - just base64 string, no data URI prefix
+    // Try with byte array format (Uint8Array converted to regular array)
     const requestBody = {
       prompt,
-      image: base64Data,
+      image: imageArray,
       max_tokens: 300
     };
     // #region agent log
-    const requestBodyStr = JSON.stringify(requestBody);
-    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:375',message:'Cloudflare request body prepared',data:{imageType:typeof requestBody.image,imageLength:requestBody.image?.length,promptLength:requestBody.prompt?.length,hasCFAccountId:!!CF_ACCOUNT_ID,hasCFToken:!!CF_API_TOKEN,requestBodySize:requestBodyStr?.length,imageFirstChars:requestBody.image?.substring(0,100),imageLastChars:requestBody.image?.substring(requestBody.image?.length-50)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:375',message:'Cloudflare request body prepared',data:{imageType:typeof requestBody.image,imageIsArray:Array.isArray(requestBody.image),imageLength:requestBody.image?.length,promptLength:requestBody.prompt?.length,hasCFAccountId:!!CF_ACCOUNT_ID,hasCFToken:!!CF_API_TOKEN},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'N'})}).catch(()=>{});
     // #endregion
     const response = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/llava-hf/llava-1.5-7b-hf`,
