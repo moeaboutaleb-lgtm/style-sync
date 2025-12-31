@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { storage } from "./storage";
 import { searchFashionProduct, type FashionProduct } from "./fashionProductSearch";
 import type { InsertDailyInspiration, DailyInspiration } from "@shared/schema";
+import { generateOutfits } from "./aiService";
 
 const openai = new OpenAI({
   apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
@@ -148,61 +149,10 @@ async function generateOutfitsForOccasion(
   weatherType: WeatherType,
   count: number = 3
 ): Promise<GeneratedOutfit[]> {
-  const weatherContext = getWeatherContext(weatherType);
-  const styleGuide = getOccasionStyleGuide(occasion, gender);
+  console.log(`Generating ${count} ${occasion} outfits for ${gender} in ${weatherType} weather`);
   
-  const prompt = `You are an elite fashion stylist creating outfit inspirations for a ${gender} user.
-
-OCCASION: ${occasion}
-WEATHER: ${weatherContext}
-
-${styleGuide}
-
-CRITICAL: You MUST follow the occasion requirements above. Do not mix athletic wear into Work outfits or formal wear into Gym outfits.
-
-Generate ${count} distinct, stylish outfit ideas. Each should have:
-1. A catchy, editorial name (2-4 words like "Power Linen Edit" or "City Walker")
-2. A brief description (one sentence, max 10 words)
-3. A stylist's compatibility reason (why these pieces work together)
-4. 3-4 clothing pieces with:
-   - Specific item name (e.g., "Structured Linen Blazer", not just "Blazer")
-   - Category (Tops, Outerwear, Bottoms, Shoes, Accessories)
-   - Color (specific like "Navy", "Cream", "Olive")
-   - Material (specific like "Linen", "Cotton", "Wool", "Leather")
-
-Make each outfit feel premium and editorial, like something from Vogue or GQ.
-Vary the styles - don't make all outfits too similar.
-
-Respond in this exact JSON format:
-{
-  "outfits": [
-    {
-      "name": "Power Linen Edit",
-      "description": "Breathable tailoring for summer heat.",
-      "compatibilityReason": "Linen regulates temperature while keeping the silhouette professional.",
-      "pieces": [
-        { "name": "Structured Linen Blazer", "category": "Outerwear", "color": "Beige", "material": "Linen" },
-        { "name": "Oxford Dress Shirt", "category": "Tops", "color": "White", "material": "Cotton" },
-        { "name": "Tailored Chinos", "category": "Bottoms", "color": "Navy", "material": "Cotton" },
-        { "name": "Leather Loafers", "category": "Shoes", "color": "Brown", "material": "Leather" }
-      ]
-    }
-  ]
-}`;
-
   try {
-    const response = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
-      messages: [{ role: "user", content: prompt }],
-      response_format: { type: "json_object" },
-      temperature: 0.8,
-    });
-
-    const content = response.choices[0]?.message?.content;
-    if (!content) throw new Error("No response from AI");
-
-    const parsed = JSON.parse(content);
-    return parsed.outfits || [];
+    return await generateOutfits(occasion, gender, weatherType, count);
   } catch (error) {
     console.error(`Failed to generate outfits for ${occasion}:`, error);
     return [];

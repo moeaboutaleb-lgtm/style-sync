@@ -1,0 +1,705 @@
+import fetch from "node-fetch";
+import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI } from "@google/genai";
+import OpenAI from "openai";
+import cron from "node-cron";
+import { db } from "./db";
+import { aiMetrics, verificationCache } from "@shared/schema";
+import { eq, and, sql, lt } from "drizzle-orm";
+
+// ============================================
+// Configuration & Clients
+// ============================================
+
+const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID;
+const CF_API_TOKEN = process.env.CF_API_TOKEN;
+const TOGETHER_API_KEY = process.env.TOGETHER_API_KEY;
+const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+
+let anthropic: Anthropic | null = null;
+if (ANTHROPIC_API_KEY) {
+  anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
+}
+
+let openaiDirect: OpenAI | null = null;
+if (process.env.OPENAI_API_KEY) {
+  openaiDirect = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+}
+
+let gemini: GoogleGenAI | null = null;
+if (process.env.AI_INTEGRATIONS_GEMINI_API_KEY) {
+  gemini = new GoogleGenAI({
+    apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
+    httpOptions: {
+      apiVersion: "",
+      baseUrl: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL,
+    },
+  });
+}
+
+// ============================================
+// METRICS TRACKING
+// ============================================
+
+async function trackMetric(
+  provider: string,
+  task: string,
+  success: boolean,
+  responseTime: number,
+  tokensUsed?: number,
+  errorMessage?: string
+) {
+  try {
+    await db.insert(aiMetrics).values({
+      provider,
+      task,
+      success,
+      responseTime,
+      tokensUsed,
+      errorMessage,
+    });
+  } catch (error) {
+    console.error("Failed to track metric:", error);
+  }
+}
+
+// ============================================
+// CACHE MANAGEMENT
+// ============================================
+
+async function getCachedVerification(
+  imageUrl: string,
+  desiredColor: string,
+  desiredMaterial: string | undefined,
+  category: string
+): Promise<boolean | null> {
+  try {
+    const cached = await db.select()
+      .from(verificationCache)
+      .where(
+        and(
+          eq(verificationCache.imageUrl, imageUrl),
+          eq(verificationCache.desiredColor, desiredColor.toLowerCase()),
+          eq(verificationCache.desiredMaterial, desiredMaterial?.toLowerCase() || null),
+          eq(verificationCache.category, category)
+        )
+      )
+      .limit(1);
+    
+    if (cached.length > 0) {
+      console.log(`      ✓ DB Cache hit for verification`);
+      return cached[0].isMatch;
+    }
+    
+    return null; // Cache miss
+  } catch (error) {
+    console.error("Cache lookup failed:", error);
+    return null;
+  }
+}
+
+async function setCachedVerification(
+  imageUrl: string,
+  desiredColor: string,
+  desiredMaterial: string | undefined,
+  category: string,
+  isMatch: boolean
+) {
+  try {
+    await db.insert(verificationCache).values({
+      imageUrl,
+      desiredColor: desiredColor.toLowerCase(),
+      desiredMaterial: desiredMaterial?.toLowerCase() || null,
+      category,
+      isMatch,
+    }).onConflictDoNothing(); // Ignore if already exists
+  } catch (error) {
+    console.error("Failed to cache verification:", error);
+  }
+}
+
+// Cleanup cron: Every 6 months (Jan 1 & Jul 1), delete entries older than 5 months
+export function startCacheCleanupSchedule() {
+  // Run on the 1st of January and July at 3 AM
+  cron.schedule('0 3 1 1,7 *', async () => {
+    try {
+      console.log('🧹 Starting verification cache cleanup...');
+      
+      // Delete entries older than 5 months (150 days)
+      const fiveMonthsAgo = new Date(Date.now() - 150 * 24 * 60 * 60 * 1000);
+      
+      const result = await db.delete(verificationCache)
+        .where(lt(verificationCache.createdAt, fiveMonthsAgo));
+      
+      console.log(`✅ Cleaned up verification cache. Deleted ${result.count || 0} old entries.`);
+    } catch (error) {
+      console.error('❌ Cache cleanup failed:', error);
+    }
+  }, {
+    scheduled: true,
+    timezone: "UTC"
+  });
+  
+  console.log('📅 Cache cleanup scheduled: Every 6 months (Jan 1 & Jul 1 at 3 AM UTC)');
+}
+
+// ============================================
+// 1. OUTFIT GENERATION (Claude 3.5 Sonnet)
+// ============================================
+
+export interface OutfitPiece {
+  name: string;
+  category: string;
+  color: string;
+  material: string;
+}
+
+export interface GeneratedOutfit {
+  name: string;
+  description: string;
+  compatibilityReason: string;
+  pieces: OutfitPiece[];
+}
+
+export async function generateOutfits(
+  occasion: string,
+  gender: "male" | "female",
+  weatherType: string,
+  count: number = 3
+): Promise<GeneratedOutfit[]> {
+  const startTime = Date.now();
+  
+  if (!anthropic) {
+    console.warn("⚠️ Claude not configured, falling back to OpenAI");
+    return await generateOutfitsWithOpenAI(occasion, gender, weatherType, count);
+  }
+
+  const prompt = `Generate ${count} distinct, ultra-stylish ${gender} outfits for ${occasion} in ${weatherType} weather.
+
+You're a top fashion editor creating editorial-quality outfit suggestions. Each outfit should feel premium and on-trend for 2024.
+
+Requirements:
+1. A catchy, editorial name (2-4 words like "Power Linen Edit" or "City Walker")
+2. Brief description (one sentence, max 10 words)
+3. Stylist's perspective on why these pieces work together
+4. 3-4 clothing pieces, each with:
+   - Specific item name (e.g., "Structured Linen Blazer", not just "Blazer")
+   - Category (must be: Tops, Outerwear, Bottoms, Shoes, Accessories, or Dresses)
+   - Specific color (Navy, Cream, Olive, etc.)
+   - Specific material (Linen, Cotton, Wool, Leather, etc.)
+
+Make outfits feel premium and varied. Reference 2024 trends when appropriate (quiet luxury, relaxed tailoring, etc.)
+
+Respond in this exact JSON format:
+{
+  "outfits": [
+    {
+      "name": "Power Linen Edit",
+      "description": "Breathable tailoring for summer heat.",
+      "compatibilityReason": "Linen regulates temperature while keeping the silhouette professional.",
+      "pieces": [
+        { "name": "Structured Linen Blazer", "category": "Outerwear", "color": "Beige", "material": "Linen" },
+        { "name": "Oxford Dress Shirt", "category": "Tops", "color": "White", "material": "Cotton" },
+        { "name": "Tailored Chinos", "category": "Bottoms", "color": "Navy", "material": "Cotton" },
+        { "name": "Leather Loafers", "category": "Shoes", "color": "Brown", "material": "Leather" }
+      ]
+    }
+  ]
+}`;
+
+  try {
+    console.log(`💎 Generating ${count} ${occasion} outfits with Claude 3.5 Sonnet...`);
+    
+    const message = await anthropic.messages.create({
+      model: "claude-3-5-sonnet-20241022",
+      max_tokens: 2000,
+      temperature: 0.8,
+      messages: [{ role: "user", content: prompt }]
+    });
+
+    const responseTime = Date.now() - startTime;
+    const tokensUsed = message.usage.input_tokens + message.usage.output_tokens;
+
+    const content = message.content[0];
+    if (content.type !== "text") {
+      throw new Error("Unexpected response type from Claude");
+    }
+    
+    const jsonMatch = content.text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error("No JSON found in Claude response");
+    }
+    
+    const parsed = JSON.parse(jsonMatch[0]);
+    const outfits = parsed.outfits || [];
+    
+    console.log(`✅ Claude generated ${outfits.length} outfits in ${responseTime}ms`);
+    
+    await trackMetric("claude", "outfit_generation", true, responseTime, tokensUsed);
+    
+    return outfits;
+    
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    console.error(`❌ Claude failed:`, error.message);
+    
+    await trackMetric("claude", "outfit_generation", false, responseTime, undefined, error.message);
+    
+    if (openaiDirect) {
+      console.log("⚠️ Falling back to OpenAI");
+      return await generateOutfitsWithOpenAI(occasion, gender, weatherType, count);
+    }
+    
+    throw error;
+  }
+}
+
+async function generateOutfitsWithOpenAI(
+  occasion: string,
+  gender: "male" | "female",
+  weatherType: string,
+  count: number
+): Promise<GeneratedOutfit[]> {
+  const startTime = Date.now();
+  
+  if (!openaiDirect) throw new Error("No outfit generation service available");
+  
+  try {
+    const prompt = `Generate ${count} stylish ${gender} outfits for ${occasion} in ${weatherType} weather. Return JSON with outfit objects containing name, description, compatibilityReason, and pieces array.`;
+    
+    const response = await openaiDirect.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: prompt }],
+      response_format: { type: "json_object" },
+      temperature: 0.8,
+    });
+
+    const responseTime = Date.now() - startTime;
+    const tokensUsed = response.usage?.total_tokens || 0;
+
+    const content = response.choices[0]?.message?.content;
+    if (!content) throw new Error("No response from OpenAI");
+
+    const parsed = JSON.parse(content);
+    const outfits = parsed.outfits || [];
+    
+    await trackMetric("openai", "outfit_generation", true, responseTime, tokensUsed);
+    
+    return outfits;
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    await trackMetric("openai", "outfit_generation", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+// ============================================
+// 2. IMAGE ANALYSIS (Cloudflare → Together AI)
+// ============================================
+
+export interface ClothingAnalysis {
+  name: string;
+  category: string;
+  color: string | null;
+  materials: string[];
+}
+
+export async function analyzeClothingImage(imageBase64: string): Promise<ClothingAnalysis> {
+  const startTime = Date.now();
+  
+  // Try Cloudflare first
+  if (CF_ACCOUNT_ID && CF_API_TOKEN) {
+    try {
+      const result = await analyzeWithCloudflare(imageBase64, startTime);
+      if (result.name && result.category && result.color) {
+        return result;
+      }
+    } catch (error: any) {
+      console.warn("Cloudflare analysis failed:", error.message);
+    }
+  }
+  
+  // Try Together AI
+  if (TOGETHER_API_KEY) {
+    try {
+      return await analyzeWithTogetherAI(imageBase64, startTime);
+    } catch (error: any) {
+      console.warn("Together AI analysis failed:", error.message);
+    }
+  }
+  
+  // Final fallback: OpenAI
+  if (openaiDirect) {
+    return await analyzeWithOpenAI(imageBase64, startTime);
+  }
+  
+  throw new Error("No image analysis service available");
+}
+
+async function analyzeWithCloudflare(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
+  const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+  
+  const prompt = `Analyze this clothing item. Provide: name, category (Tops/Bottoms/Shoes/Outerwear/Accessories/Dresses), primary color, materials. JSON format: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
+
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/llava-hf/llava-1.5-7b-hf`,
+      {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${CF_API_TOKEN}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          prompt,
+          image: [base64Data],
+          max_tokens: 300
+        })
+      }
+    );
+    
+    const responseTime = Date.now() - startTime;
+    
+    if (!response.ok) throw new Error(`Cloudflare error: ${response.status}`);
+    
+    const result: any = await response.json();
+    const text = result.result?.response || "";
+    
+    const jsonMatch = text.match(/\{[\s\S]*?\}/);
+    if (!jsonMatch) throw new Error("No JSON in Cloudflare response");
+    
+    const parsed = JSON.parse(jsonMatch[0]);
+    
+    const analysis = {
+      name: parsed.name || "Unknown Item",
+      category: parsed.category || "Tops",
+      color: parsed.color || null,
+      materials: Array.isArray(parsed.materials) ? parsed.materials : []
+    };
+    
+    await trackMetric("cloudflare", "image_analysis", true, responseTime);
+    
+    return analysis;
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    await trackMetric("cloudflare", "image_analysis", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
+  try {
+    const prompt = `Analyze this clothing item. Return JSON: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
+
+    const response = await fetch("https://api.together.xyz/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${TOGETHER_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: "meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo",
+        messages: [{
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: imageBase64 } }
+          ]
+        }],
+        max_tokens: 300,
+        temperature: 0.3
+      })
+    });
+    
+    const responseTime = Date.now() - startTime;
+    const result: any = await response.json();
+    const tokensUsed = result.usage?.total_tokens || 0;
+    
+    const text = result.choices[0]?.message?.content || "";
+    const jsonMatch = text.match(/\{[\s\S]*?\}/);
+    if (!jsonMatch) throw new Error("No JSON in Together AI response");
+    
+    const parsed = JSON.parse(jsonMatch[0]);
+    
+    const analysis = {
+      name: parsed.name || "Unknown Item",
+      category: parsed.category || "Tops",
+      color: parsed.color || null,
+      materials: Array.isArray(parsed.materials) ? parsed.materials : []
+    };
+    
+    await trackMetric("together", "image_analysis", true, responseTime, tokensUsed);
+    
+    return analysis;
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    await trackMetric("together", "image_analysis", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+async function analyzeWithOpenAI(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
+  if (!openaiDirect) throw new Error("OpenAI not configured");
+  
+  try {
+    const completion = await openaiDirect.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: `Analyze clothing and return JSON: {"name": "...", "category": "...", "color": "...", "materials": [...]}` },
+        {
+          role: "user",
+          content: [
+            { type: "image_url", image_url: { url: imageBase64 } },
+            { type: "text", text: "Analyze this clothing item" }
+          ]
+        }
+      ],
+      max_tokens: 500,
+      temperature: 0.3,
+    });
+
+    const responseTime = Date.now() - startTime;
+    const tokensUsed = completion.usage?.total_tokens || 0;
+
+    const text = completion.choices[0]?.message?.content || "{}";
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error("No JSON in OpenAI response");
+    
+    const parsed = JSON.parse(jsonMatch[0]);
+    
+    const analysis = {
+      name: parsed.name || "Unknown Item",
+      category: parsed.category || "Tops",
+      color: parsed.color || null,
+      materials: Array.isArray(parsed.materials) ? parsed.materials : []
+    };
+    
+    await trackMetric("openai", "image_analysis", true, responseTime, tokensUsed);
+    
+    return analysis;
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    await trackMetric("openai", "image_analysis", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+// ============================================
+// 3. COLOR/FABRIC VERIFICATION (with DB Cache)
+// ============================================
+
+export async function verifyProduct(
+  imageUrl: string,
+  desiredColor: string,
+  desiredMaterial: string | undefined,
+  productTitle: string,
+  category: string = "item"
+): Promise<boolean> {
+  // Check DB cache first
+  const cached = await getCachedVerification(imageUrl, desiredColor, desiredMaterial, category);
+  if (cached !== null) {
+    return cached;
+  }
+  
+  const startTime = Date.now();
+  let result = false;
+  
+  // Try Cloudflare first
+  if (CF_ACCOUNT_ID && CF_API_TOKEN) {
+    try {
+      result = await verifyWithCloudflare(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
+      
+      // Cache the result
+      await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
+      
+      return result;
+    } catch (error: any) {
+      console.warn("CF verify failed:", error.message);
+    }
+  }
+  
+  // Try Together AI
+  if (TOGETHER_API_KEY) {
+    try {
+      result = await verifyWithTogetherAI(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
+      
+      // Cache the result
+      await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
+      
+      return result;
+    } catch (error: any) {
+      console.warn("Together verify failed:", error.message);
+    }
+  }
+  
+  // Cache negative result to avoid retrying
+  await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, false);
+  
+  return false;
+}
+
+async function verifyWithCloudflare(
+  imageUrl: string,
+  desiredColor: string,
+  desiredMaterial: string | undefined,
+  productTitle: string,
+  category: string,
+  startTime: number
+): Promise<boolean> {
+  const imageData = await fetchImageAsBase64(imageUrl);
+  if (!imageData) throw new Error("Failed to fetch image");
+  
+  let prompt = `Is this ${category} PRIMARILY ${desiredColor}? The main body must be ${desiredColor}, not just accents.`;
+  if (desiredMaterial) {
+    prompt += ` Also, is it made of ${desiredMaterial}?`;
+  }
+  prompt += ` Answer yes or no.`;
+  
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/llava-hf/llava-1.5-7b-hf`,
+      {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${CF_API_TOKEN}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          prompt,
+          image: [imageData.base64],
+          max_tokens: 10
+        })
+      }
+    );
+    
+    const responseTime = Date.now() - startTime;
+    
+    if (!response.ok) throw new Error(`Cloudflare error: ${response.status}`);
+    
+    const result: any = await response.json();
+    const answer = (result.result?.response || "").toLowerCase();
+    const isMatch = answer.includes("yes");
+    
+    await trackMetric("cloudflare", "color_verification", true, responseTime);
+    
+    return isMatch;
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    await trackMetric("cloudflare", "color_verification", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+async function verifyWithTogetherAI(
+  imageUrl: string,
+  desiredColor: string,
+  desiredMaterial: string | undefined,
+  productTitle: string,
+  category: string,
+  startTime: number
+): Promise<boolean> {
+  let prompt = `Is this ${category} primarily ${desiredColor}?`;
+  if (desiredMaterial) prompt += ` Is it made of ${desiredMaterial}?`;
+  prompt += ` Answer yes or no.`;
+  
+  try {
+    const response = await fetch("https://api.together.xyz/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${TOGETHER_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: "meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo",
+        messages: [{
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: imageUrl } }
+          ]
+        }],
+        max_tokens: 10,
+        temperature: 0
+      })
+    });
+    
+    const responseTime = Date.now() - startTime;
+    const result: any = await response.json();
+    const tokensUsed = result.usage?.total_tokens || 0;
+    
+    const answer = (result.choices[0]?.message?.content || "").toLowerCase();
+    const isMatch = answer.includes("yes");
+    
+    await trackMetric("together", "color_verification", true, responseTime, tokensUsed);
+    
+    return isMatch;
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    await trackMetric("together", "color_verification", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+// ============================================
+// HELPER FUNCTIONS
+// ============================================
+
+async function fetchImageAsBase64(imageUrl: string): Promise<{ base64: string; mimeType: string } | null> {
+  try {
+    const response = await fetch(imageUrl);
+    if (!response.ok) return null;
+    
+    const contentType = response.headers.get('content-type') || '';
+    let mimeType = 'image/jpeg';
+    if (contentType.includes('png')) mimeType = 'image/png';
+    else if (contentType.includes('webp')) mimeType = 'image/webp';
+    
+    const buffer = await response.buffer();
+    const base64 = buffer.toString('base64');
+    
+    return { base64, mimeType };
+  } catch (error) {
+    return null;
+  }
+}
+
+export function getAIStatus() {
+  return {
+    claude: !!anthropic,
+    cloudflare: !!(CF_ACCOUNT_ID && CF_API_TOKEN),
+    together: !!TOGETHER_API_KEY,
+    openai: !!openaiDirect,
+    gemini: !!gemini
+  };
+}
+
+// ============================================
+// CACHE STATISTICS (for dashboard)
+// ============================================
+
+export async function getCacheStatistics() {
+  try {
+    const totalEntries = await db.select({ count: sql<number>`count(*)` })
+      .from(verificationCache);
+    
+    const oldestEntry = await db.select({ createdAt: verificationCache.createdAt })
+      .from(verificationCache)
+      .orderBy(verificationCache.createdAt)
+      .limit(1);
+    
+    const newestEntry = await db.select({ createdAt: verificationCache.createdAt })
+      .from(verificationCache)
+      .orderBy(sql`${verificationCache.createdAt} DESC`)
+      .limit(1);
+    
+    return {
+      totalEntries: totalEntries[0]?.count || 0,
+      oldestEntry: oldestEntry[0]?.createdAt || null,
+      newestEntry: newestEntry[0]?.createdAt || null,
+    };
+  } catch (error) {
+    console.error("Failed to get cache stats:", error);
+    return { totalEntries: 0, oldestEntry: null, newestEntry: null };
+  }
+}
+

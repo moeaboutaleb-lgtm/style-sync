@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, boolean, timestamp, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, boolean, timestamp, jsonb, index, uniqueIndex, serial, integer } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -156,3 +156,36 @@ export const insertUserInspirationAssignmentSchema = createInsertSchema(userInsp
 
 export type InsertUserInspirationAssignment = z.infer<typeof insertUserInspirationAssignmentSchema>;
 export type UserInspirationAssignment = typeof userInspirationAssignments.$inferSelect;
+
+// AI Metrics - Track API usage for dashboard analytics
+export const aiMetrics = pgTable("ai_metrics", {
+  id: serial("id").primaryKey(),
+  provider: text("provider").notNull(), // 'claude', 'cloudflare', 'together', 'openai', 'gemini'
+  task: text("task").notNull(), // 'outfit_generation', 'image_analysis', 'color_verification'
+  success: boolean("success").notNull(),
+  responseTime: integer("response_time"), // milliseconds
+  tokensUsed: integer("tokens_used"),
+  errorMessage: text("error_message"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  index("ai_metrics_date_idx").on(table.createdAt),
+  index("ai_metrics_provider_idx").on(table.provider),
+]);
+
+// Verification Cache - Store verification results to avoid duplicate API calls
+export const verificationCache = pgTable("verification_cache", {
+  id: serial("id").primaryKey(),
+  imageUrl: text("image_url").notNull(),
+  desiredColor: text("desired_color").notNull(),
+  desiredMaterial: text("desired_material"),
+  category: text("category").notNull(),
+  isMatch: boolean("is_match").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => [
+  // Composite unique constraint to prevent duplicates
+  uniqueIndex("verification_cache_unique_idx").on(table.imageUrl, table.desiredColor, table.desiredMaterial, table.category),
+  // Index for fast lookups
+  index("verification_cache_lookup_idx").on(table.imageUrl, table.desiredColor),
+  // Index for cleanup queries
+  index("verification_cache_cleanup_idx").on(table.createdAt),
+]);

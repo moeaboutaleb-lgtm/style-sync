@@ -10,6 +10,7 @@ import * as path from "path";
 import cron from "node-cron";
 import { generateSingleCohort, WEATHER_TYPES, OCCASIONS, type Occasion, type WeatherType } from "./inspirationService";
 import { storage } from "./storage";
+import { startCacheCleanupSchedule } from "./aiService";
 
 const app = express();
 const log = console.log;
@@ -282,6 +283,9 @@ function setupErrorHandler(app: express.Application) {
   configureExpoAndLanding(app);
 
   const server = await registerRoutes(app);
+
+  // Start cache cleanup schedule
+  startCacheCleanupSchedule();
 
   setupErrorHandler(app);
 

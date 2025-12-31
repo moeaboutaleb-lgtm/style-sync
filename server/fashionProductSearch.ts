@@ -1,6 +1,7 @@
 import fetch from "node-fetch";
 import { GoogleGenAI } from "@google/genai";
 import pLimit from "p-limit";
+import { verifyProduct } from "./aiService";
 
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 
@@ -328,8 +329,8 @@ async function findMatchingProductImage(
       if (urlLower.includes(keyword)) {
         console.log(`    ✓ Filename match: Found "${keyword}" in URL`);
         
-        // Step 3: Verify with Gemini Flash (accurate path)
-        const isVerified = await verifyProductWithGemini(imageUrl, desiredColor, desiredMaterial, productTitle, category);
+        // Step 3: Verify with AI (with caching)
+        const isVerified = await verifyProduct(imageUrl, desiredColor, desiredMaterial, productTitle, category);
         if (isVerified) {
           console.log(`    ✅ Gemini confirmed: Image matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
           return imageUrl;
@@ -349,7 +350,7 @@ async function findMatchingProductImage(
     console.log(`    Checking image ${i + 1}/${allImages.length}...`);
     
     try {
-      const isMatch = await verifyProductWithGemini(imageUrl, desiredColor, desiredMaterial, productTitle, category);
+      const isMatch = await verifyProduct(imageUrl, desiredColor, desiredMaterial, productTitle, category);
       if (isMatch) {
         console.log(`    ✅ Gemini confirmed: Image ${i + 1} matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
         return imageUrl;

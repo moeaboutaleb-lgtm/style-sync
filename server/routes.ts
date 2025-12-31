@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { insertClothingItemSchema, insertSavedOutfitSchema } from "@shared/schema";
+import { insertClothingItemSchema, insertSavedOutfitSchema, aiMetrics } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./supabaseAuth";
 import OpenAI from "openai";
 import { GoogleGenAI } from "@google/genai";
@@ -12,6 +12,11 @@ import fetch from "node-fetch";
 import { searchFashionProduct } from "./fashionProductSearch";
 import { getUserDailyInspirations, checkAndGenerateIfNeeded, getWeatherTypeFromConditions } from "./inspirationService";
 import { getWeather } from "./weatherService";
+import { generateOutfits, analyzeClothingImage, verifyProduct, getAIStatus, getCacheStatistics } from "./aiService";
+import { db } from "./db";
+import { desc, gte } from "drizzle-orm";
+import path from "path";
+import { fileURLToPath } from 'url';
 
 // Validate OpenAI environment variables
 if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
@@ -1208,85 +1213,9 @@ REQUIREMENTS:
   app.post("/api/analyze-clothing", isAuthenticated, async (req: any, res) => {
     try {
       console.log("Received image analysis request");
-      console.log("Request body keys:", Object.keys(req.body || {}));
-      console.log("Image data length:", req.body?.image?.length || 0);
-      
       const { image } = analyzeClothingSchema.parse(req.body);
-      
-      if (!openaiDirect) {
-        console.error("Direct OpenAI API not configured");
-        return res.status(503).json({ error: "Image analysis service not configured. Please add OPENAI_API_KEY." });
-      }
-
-      console.log("Starting AI clothing analysis with direct OpenAI API...");
-      const systemPrompt = `You are a fashion expert assistant that analyzes clothing images. 
-      
-Analyze the clothing item in the image and extract:
-1. Item name (be specific, e.g., "Black leather jacket", "Blue denim jeans", "White canvas sneakers")
-2. Category (must be one of: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses)
-3. Color (the primary/dominant color, e.g., "Black", "Navy", "White", "Beige", "Red", "Blue", "Green", "Brown", "Grey", "Pink", "Purple", "Orange", "Yellow", "Cream", "Burgundy", "Olive", "Tan", "Coral", "Teal", "Gold", "Silver", "Multicolor")
-4. Materials (list all visible materials, e.g., ["Cotton", "Denim", "Leather", "Wool"])
-
-Respond ONLY with valid JSON in this exact format:
-{
-  "name": "descriptive item name",
-  "category": "category from the list",
-  "color": "primary color",
-  "materials": ["material1", "material2"]
-}`;
-
-      const completion = await openaiDirect.chat.completions.create({
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content: systemPrompt
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "image_url",
-                image_url: { url: image }
-              },
-              {
-                type: "text",
-                text: "Analyze this clothing item and provide the name, category, and materials."
-              }
-            ]
-          }
-        ],
-        max_tokens: 500,
-        temperature: 0.3,
-      });
-
-      const responseText = completion.choices[0]?.message?.content || "{}";
-      console.log("AI clothing analysis response:", responseText);
-      
-      let analysisResult;
-      try {
-        const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          analysisResult = JSON.parse(jsonMatch[0]);
-        } else {
-          console.error("No JSON found in AI response");
-          throw new Error("No JSON found in response");
-        }
-      } catch (parseError) {
-        console.error("Failed to parse AI response:", parseError);
-        console.error("Raw response was:", responseText);
-        return res.status(500).json({ 
-          error: "Failed to parse AI analysis"
-        });
-      }
-
-      console.log("Successfully analyzed clothing:", analysisResult);
-      res.json({
-        name: analysisResult.name || "Unknown Item",
-        category: analysisResult.category || "Tops",
-        color: analysisResult.color || null,
-        materials: Array.isArray(analysisResult.materials) ? analysisResult.materials : [],
-      });
+      const analysis = await analyzeClothingImage(image);
+      res.json(analysis);
     } catch (error) {
       if (error instanceof z.ZodError) {
         const validationError = fromZodError(error);
@@ -1294,8 +1223,109 @@ Respond ONLY with valid JSON in this exact format:
         return res.status(422).json({ error: validationError.message });
       }
       console.error("Error analyzing clothing:", error);
-      console.error("Error stack:", error instanceof Error ? error.stack : "No stack trace");
       res.status(500).json({ error: "Failed to analyze clothing image" });
+    }
+  });
+
+  // Admin dashboard HTML
+  app.get("/admin/ai-stats", isAuthenticated, (req: any, res) => {
+    const __filename = fileURLToPath(import.meta.url);
+    const __dirname = path.dirname(__filename);
+    res.sendFile(path.join(__dirname, 'templates', 'ai-dashboard.html'));
+  });
+
+  // Admin AI status endpoint
+  app.get("/api/admin/ai-status", isAuthenticated, (req: any, res) => {
+    res.json(getAIStatus());
+  });
+
+  // Admin metrics endpoint
+  app.get("/api/admin/ai-metrics", isAuthenticated, async (req: any, res) => {
+    try {
+      const timeRange = req.query.range || '24h';
+      
+      let hoursAgo = 24;
+      if (timeRange === '1h') hoursAgo = 1;
+      else if (timeRange === '7d') hoursAgo = 24 * 7;
+      else if (timeRange === '30d') hoursAgo = 24 * 30;
+      
+      const since = new Date(Date.now() - hoursAgo * 60 * 60 * 1000);
+      
+      const metrics = await db.select()
+        .from(aiMetrics)
+        .where(gte(aiMetrics.createdAt, since))
+        .orderBy(desc(aiMetrics.createdAt))
+        .limit(1000);
+      
+      // Calculate stats by provider
+      const providerStats: Record<string, any> = {};
+      
+      for (const metric of metrics) {
+        if (!providerStats[metric.provider]) {
+          providerStats[metric.provider] = {
+            provider: metric.provider,
+            totalCalls: 0,
+            successfulCalls: 0,
+            failedCalls: 0,
+            avgResponseTime: 0,
+            totalTokens: 0,
+            estimatedCost: 0,
+            byTask: {}
+          };
+        }
+        
+        const stats = providerStats[metric.provider];
+        stats.totalCalls++;
+        
+        if (metric.success) {
+          stats.successfulCalls++;
+        } else {
+          stats.failedCalls++;
+        }
+        
+        if (metric.responseTime) {
+          stats.avgResponseTime = (stats.avgResponseTime * (stats.totalCalls - 1) + metric.responseTime) / stats.totalCalls;
+        }
+        
+        if (metric.tokensUsed) {
+          stats.totalTokens += metric.tokensUsed;
+        }
+        
+        if (!stats.byTask[metric.task]) {
+          stats.byTask[metric.task] = { calls: 0, successes: 0 };
+        }
+        stats.byTask[metric.task].calls++;
+        if (metric.success) stats.byTask[metric.task].successes++;
+      }
+      
+      // Calculate estimated costs (per 1M tokens)
+      const costPer1MTokens: Record<string, number> = {
+        claude: 9, // Average of input + output
+        cloudflare: 0.011,
+        together: 0.88,
+        openai: 0.15,
+        gemini: 0.075
+      };
+      
+      Object.values(providerStats).forEach((stats: any) => {
+        const costPer1M = costPer1MTokens[stats.provider] || 0;
+        stats.estimatedCost = (stats.totalTokens / 1000000) * costPer1M;
+      });
+      
+      // Get cache stats
+      const cacheStats = await getCacheStatistics();
+      
+      res.json({
+        timeRange,
+        totalCalls: metrics.length,
+        providers: Object.values(providerStats),
+        recentErrors: metrics.filter(m => !m.success).slice(0, 10),
+        cache: cacheStats
+      });
+      
+    } catch (error) {
+      console.error("Error fetching metrics:", error);
+      res.status(500).json({ error: "Failed to fetch metrics" });
     }
   });
 
