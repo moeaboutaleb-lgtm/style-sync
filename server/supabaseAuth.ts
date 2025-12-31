@@ -151,6 +151,33 @@ export async function setupAuth(app: Express): Promise<void> {
   });
 }
 
+/**
+ * Simple admin authentication middleware for admin routes
+ * Uses ADMIN_PASSWORD environment variable
+ * Supports password via query parameter or Bearer token
+ */
+export const isAdmin: RequestHandler = async (req, res, next) => {
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  
+  if (!adminPassword) {
+    return res.status(503).json({ 
+      message: "Admin access not configured. Set ADMIN_PASSWORD environment variable." 
+    });
+  }
+
+  // Check for password in query parameter or Authorization header
+  const providedPassword = req.query.password || 
+    (req.headers.authorization?.startsWith('Bearer ') 
+      ? req.headers.authorization.substring(7) 
+      : null);
+
+  if (providedPassword !== adminPassword) {
+    return res.status(401).json({ message: "Unauthorized - Invalid admin password" });
+  }
+
+  return next();
+};
+
 
 
 
