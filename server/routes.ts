@@ -4,6 +4,7 @@ import { storage } from "./storage";
 import { insertClothingItemSchema, insertSavedOutfitSchema, aiMetrics } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./supabaseAuth";
 import OpenAI from "openai";
+import Anthropic from "@anthropic-ai/sdk";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { fromZodError } from "zod-validation-error";
@@ -23,7 +24,17 @@ if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS
   console.error("Warning: OpenAI integration not configured. Outfit generation will not work.");
 }
 
-// Using Replit's AI Integrations service for text-based OpenAI access (outfit generation)
+// Initialize Claude for outfit generation (primary)
+let anthropic: Anthropic | null = null;
+const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+if (ANTHROPIC_API_KEY) {
+  anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
+  console.log("✅ Claude initialized for outfit generation");
+} else {
+  console.warn("⚠️ Claude not configured, will use OpenAI for outfit generation");
+}
+
+// Using Replit's AI Integrations service for text-based OpenAI access (outfit generation fallback)
 // Note: This proxy doesn't support vision API, so we use direct OpenAI for image analysis
 const openai = new OpenAI({
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
@@ -864,17 +875,47 @@ REQUIREMENTS:
 - "category" must match: ${missingCategories.join(", ")}
 - Provide exactly 3 outfit sets, each with ${missingCategories.length} pieces`;
 
-        const completion = await openai.chat.completions.create({
-          model: "gpt-4o-mini",
-          messages: [
-            { role: "system", content: `You are a creative ${sanitizedStyle} fashion stylist who stays current with trends. Suggest stylish, on-trend pieces that work within the ${sanitizedStyle} aesthetic. Be creative with colors and materials while maintaining style cohesion. Always respond with valid JSON containing an 'outfits' array with exactly 3 outfit objects.` },
-            { role: "user", content: prompt }
-          ],
-          temperature: 0.85,
-          max_tokens: 2000,
-        });
+        let content: string | null = null;
+        
+        // Try Claude first (primary)
+        if (anthropic) {
+          try {
+            console.log(`💎 Generating outfit with Claude 3.5 Sonnet for ${sanitizedStyle}...`);
+            
+            const message = await anthropic.messages.create({
+              model: "claude-3-5-sonnet-20241022",
+              max_tokens: 2000,
+              temperature: 0.85,
+              messages: [{ role: "user", content: prompt }]
+            });
 
-        const content = completion.choices[0].message.content;
+            const claudeContent = message.content[0];
+            if (claudeContent.type === "text") {
+              content = claudeContent.text;
+              console.log(`✅ Claude generated outfit successfully`);
+            }
+          } catch (error: any) {
+            console.error(`❌ Claude failed: ${error.message}`);
+            console.log("⚠️ Falling back to OpenAI...");
+          }
+        }
+        
+        // Fallback to OpenAI if Claude not available or failed
+        if (!content) {
+          console.log(`🤖 Generating outfit with OpenAI for ${sanitizedStyle}...`);
+          const completion = await openai.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [
+              { role: "system", content: `You are a creative ${sanitizedStyle} fashion stylist who stays current with trends. Suggest stylish, on-trend pieces that work within the ${sanitizedStyle} aesthetic. Be creative with colors and materials while maintaining style cohesion. Always respond with valid JSON containing an 'outfits' array with exactly 3 outfit objects.` },
+              { role: "user", content: prompt }
+            ],
+            temperature: 0.85,
+            max_tokens: 2000,
+          });
+          
+          content = completion.choices[0].message.content;
+          console.log(`✅ OpenAI generated outfit successfully`);
+        }
         if (content) {
           try {
             let sanitizedContent = content.trim();
