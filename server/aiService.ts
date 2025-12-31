@@ -340,32 +340,34 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
   // #region agent log
   fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:339',message:'Cloudflare analysis entry',data:{imageBase64Length:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),startTime},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
   // #endregion
-  // Cloudflare Workers AI may need the full data URI format
-  // Ensure we have the data URI prefix, if not present, add it
-  let imageData = imageBase64;
-  if (!imageData.startsWith('data:image/')) {
-    // If no prefix, try to detect format and add it
-    // For now, assume JPEG if no prefix
-    imageData = `data:image/jpeg;base64,${imageData}`;
-  }
+  // Extract base64 string - Cloudflare expects just the base64, no data URI prefix
+  // Same format as verifyWithCloudflare uses
+  let base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+  
+  // Clean the base64 string - remove any whitespace, newlines, etc.
+  base64Data = base64Data.replace(/\s/g, '');
   
   // Validate base64 string
-  const base64Only = imageData.replace(/^data:image\/\w+;base64,/, '');
-  if (!base64Only || base64Only.length < 100) {
+  if (!base64Data || base64Data.length < 100) {
     throw new Error('Invalid base64 image data: too short or empty');
   }
   
+  // Validate base64 format (should only contain base64 characters)
+  if (!/^[A-Za-z0-9+/=]+$/.test(base64Data)) {
+    throw new Error('Invalid base64 image data: contains invalid characters');
+  }
+  
   // #region agent log
-  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:343',message:'Cloudflare image data prepared',data:{imageDataLength:imageData?.length,hasDataUriPrefix:imageData?.startsWith('data:image'),base64OnlyLength:base64Only?.length,imageDataPreview:imageData?.substring(0,100)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'K'})}).catch(()=>{});
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:343',message:'Cloudflare base64 data prepared',data:{base64DataLength:base64Data?.length,originalLength:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),base64Preview:base64Data?.substring(0,50),isValidBase64:/^[A-Za-z0-9+/=]+$/.test(base64Data)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'L'})}).catch(()=>{});
   // #endregion
   
   const prompt = `Analyze this clothing item. Provide: name, category (Tops/Bottoms/Shoes/Outerwear/Accessories/Dresses), primary color, materials. JSON format: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
 
   try {
-    // Try with full data URI format first
+    // Use same format as verifyWithCloudflare - just base64 string, no data URI prefix
     const requestBody = {
       prompt,
-      image: imageData,
+      image: base64Data,
       max_tokens: 300
     };
     // #region agent log
