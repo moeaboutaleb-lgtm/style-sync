@@ -337,11 +337,26 @@ export async function analyzeClothingImage(imageBase64: string): Promise<Clothin
 }
 
 async function analyzeWithCloudflare(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:339',message:'Cloudflare analysis entry',data:{imageBase64Length:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),startTime},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+  // #endregion
   const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+  
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:341',message:'Cloudflare base64 data prepared',data:{base64DataLength:base64Data?.length,originalLength:imageBase64?.length,startsWithDataUri:imageBase64?.startsWith('data:')},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+  // #endregion
   
   const prompt = `Analyze this clothing item. Provide: name, category (Tops/Bottoms/Shoes/Outerwear/Accessories/Dresses), primary color, materials. JSON format: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
 
   try {
+    const requestBody = {
+      prompt,
+      image: [base64Data],
+      max_tokens: 300
+    };
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:353',message:'Cloudflare request body prepared',data:{imageArrayLength:requestBody.image?.length,imageFirstItemLength:requestBody.image?.[0]?.length,promptLength:requestBody.prompt?.length,hasCFAccountId:!!CF_ACCOUNT_ID,hasCFToken:!!CF_API_TOKEN},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+    // #endregion
     const response = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/llava-hf/llava-1.5-7b-hf`,
       {
@@ -350,19 +365,24 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
           "Authorization": `Bearer ${CF_API_TOKEN}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({
-          prompt,
-          image: [base64Data],
-          max_tokens: 300
-        })
+        body: JSON.stringify(requestBody)
       }
     );
     
     const responseTime = Date.now() - startTime;
     
+    // #region agent log
+    const responseStatus = response.status;
+    const responseOk = response.ok;
+    const responseBodyText = await response.text();
+    let responseBodyJson = null;
+    try { responseBodyJson = JSON.parse(responseBodyText); } catch(e) {}
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:363',message:'Cloudflare response received',data:{status:responseStatus,ok:responseOk,responseBodyKeys:responseBodyJson?Object.keys(responseBodyJson):null,responseBodyTextLength:responseBodyText?.length,responseBodyPreview:responseBodyText?.substring(0,500)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+    // #endregion
+    
     if (!response.ok) throw new Error(`Cloudflare error: ${response.status}`);
     
-    const result: any = await response.json();
+    const result: any = responseBodyJson;
     const text = result.result?.response || "";
     
     const jsonMatch = text.match(/\{[\s\S]*?\}/);
@@ -388,6 +408,9 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
 }
 
 async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
+  // #region agent log
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:390',message:'Together AI analysis entry',data:{imageBase64Length:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),hasTogetherKey:!!TOGETHER_API_KEY,startTime},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+  // #endregion
   try {
     const prompt = `Analyze this clothing item. Return JSON: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
 
@@ -412,10 +435,30 @@ async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Pr
     });
     
     const responseTime = Date.now() - startTime;
-    const result: any = await response.json();
+    // #region agent log
+    const responseStatus = response.status;
+    const responseOk = response.ok;
+    const responseBodyText = await response.text();
+    let responseBodyJson = null;
+    try { responseBodyJson = JSON.parse(responseBodyText); } catch(e) {}
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:415',message:'Together AI response received',data:{status:responseStatus,ok:responseOk,hasChoices:!!responseBodyJson?.choices,choicesType:typeof responseBodyJson?.choices,choicesIsArray:Array.isArray(responseBodyJson?.choices),choicesLength:responseBodyJson?.choices?.length,responseBodyKeys:responseBodyJson?Object.keys(responseBodyJson):null,responseBodyPreview:responseBodyText?.substring(0,500)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
+    // #endregion
+    
+    if (!response.ok) {
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:418',message:'Together AI response not ok',data:{status:responseStatus,responseBody:responseBodyJson,responseBodyText},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'D'})}).catch(()=>{});
+      // #endregion
+      throw new Error(`Together AI error: ${response.status} - ${responseBodyText?.substring(0,200)}`);
+    }
+    
+    const result: any = responseBodyJson || JSON.parse(responseBodyText);
     const tokensUsed = result.usage?.total_tokens || 0;
     
-    const text = result.choices[0]?.message?.content || "";
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:420',message:'Together AI accessing choices',data:{hasChoices:!!result.choices,choicesType:typeof result.choices,choicesIsArray:Array.isArray(result.choices),choicesLength:result.choices?.length,hasFirstChoice:!!result.choices?.[0],resultKeys:Object.keys(result||{})},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'E'})}).catch(()=>{});
+    // #endregion
+    
+    const text = result.choices?.[0]?.message?.content || "";
     const jsonMatch = text.match(/\{[\s\S]*?\}/);
     if (!jsonMatch) throw new Error("No JSON in Together AI response");
     
