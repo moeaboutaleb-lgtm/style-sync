@@ -27,7 +27,8 @@ if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS
 // Initialize Claude for outfit generation (primary)
 let anthropic: Anthropic | null = null;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-3-5-sonnet-latest"; // Use latest alias
+// Claude 4 Sonnet (released May 2025) - Claude 3.5 is deprecated
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-4-20250514";
 
 if (ANTHROPIC_API_KEY) {
   anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });

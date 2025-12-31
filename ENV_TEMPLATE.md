@@ -18,7 +18,15 @@ EXPO_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-key-here
 
 # ===========================================
-# OPENAI (Outfit Generation AI)
+# ANTHROPIC CLAUDE (Primary Outfit Generation AI - Claude 4 Sonnet)
+# Get key: https://console.anthropic.com/settings/keys
+# ===========================================
+ANTHROPIC_API_KEY=sk-ant-xxxxxxxxxxxxxxxxxxxxxxx
+# Optional: Override model (default: claude-sonnet-4-20250514)
+# CLAUDE_MODEL=claude-sonnet-4-20250514
+
+# ===========================================
+# OPENAI (Fallback Outfit Generation AI)
 # Get key: https://platform.openai.com/api-keys
 # ===========================================
 AI_INTEGRATIONS_OPENAI_API_KEY=sk-proj-xxxxxxxxxxxxxxxxxxxxxxx
@@ -26,7 +34,20 @@ AI_INTEGRATIONS_OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_API_KEY=sk-proj-xxxxxxxxxxxxxxxxxxxxxxx
 
 # ===========================================
-# GOOGLE GEMINI (Color Verification Vision AI)
+# CLOUDFLARE (Primary Image Analysis AI)
+# Get from: Cloudflare Dashboard → AI → Workers AI
+# ===========================================
+CF_ACCOUNT_ID=your-account-id
+CF_API_TOKEN=your-api-token
+
+# ===========================================
+# TOGETHER AI (Fallback Image Analysis AI)
+# Get key: https://api.together.xyz/settings/api-keys
+# ===========================================
+TOGETHER_API_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+# ===========================================
+# GOOGLE GEMINI (Legacy - Not Currently Used)
 # Get key: https://aistudio.google.com/apikey
 # ===========================================
 AI_INTEGRATIONS_GEMINI_API_KEY=AIzaSyxxxxxxxxxxxxxxxxxxxxxxxxx
