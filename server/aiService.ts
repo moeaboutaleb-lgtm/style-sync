@@ -15,6 +15,7 @@ const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID;
 const CF_API_TOKEN = process.env.CF_API_TOKEN;
 const TOGETHER_API_KEY = process.env.TOGETHER_API_KEY;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-3-5-sonnet-20240620"; // Default to Claude 3.5 Sonnet (June 2024)
 
 // Valid categories from schema
 const VALID_CATEGORIES = ['Tops', 'Bottoms', 'Shoes', 'Outerwear', 'Accessories', 'Dresses'] as const;
@@ -228,10 +229,10 @@ Respond in this exact JSON format:
 }`;
 
   try {
-    console.log(`💎 Generating ${count} ${occasion} outfits with Claude 3.5 Sonnet...`);
+    console.log(`💎 Generating ${count} ${occasion} outfits with Claude (${CLAUDE_MODEL})...`);
     
     const message = await anthropic.messages.create({
-      model: "claude-3-5-sonnet-20241022",
+      model: CLAUDE_MODEL,
       max_tokens: 2000,
       temperature: 0.8,
       messages: [{ role: "user", content: prompt }]

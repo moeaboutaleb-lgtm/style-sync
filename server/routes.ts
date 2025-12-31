@@ -27,9 +27,11 @@ if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS
 // Initialize Claude for outfit generation (primary)
 let anthropic: Anthropic | null = null;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-3-5-sonnet-20240620"; // Default to Claude 3.5 Sonnet (June 2024)
+
 if (ANTHROPIC_API_KEY) {
   anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
-  console.log("✅ Claude initialized for outfit generation");
+  console.log(`✅ Claude initialized for outfit generation (model: ${CLAUDE_MODEL})`);
 } else {
   console.warn("⚠️ Claude not configured, will use OpenAI for outfit generation");
 }
@@ -880,10 +882,10 @@ REQUIREMENTS:
         // Try Claude first (primary)
         if (anthropic) {
           try {
-            console.log(`💎 Generating outfit with Claude 3.5 Sonnet for ${sanitizedStyle}...`);
+            console.log(`💎 Generating outfit with Claude (${CLAUDE_MODEL}) for ${sanitizedStyle}...`);
             
             const message = await anthropic.messages.create({
-              model: "claude-3-5-sonnet-20241022",
+              model: CLAUDE_MODEL,
               max_tokens: 2000,
               temperature: 0.85,
               messages: [{ role: "user", content: prompt }]
