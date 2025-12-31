@@ -38,6 +38,14 @@ function validateCategory(category: string | undefined | null): string | null {
   return null;
 }
 
+// Verification result with AI service attribution
+export interface VerificationResult {
+  isMatch: boolean;
+  service: 'cloudflare' | 'together-ai' | 'cached' | 'none';
+  color: string;
+  material?: string;
+}
+
 let anthropic: Anthropic | null = null;
 if (ANTHROPIC_API_KEY) {
   anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
@@ -658,11 +666,17 @@ export async function verifyProduct(
   desiredMaterial: string | undefined,
   productTitle: string,
   category: string = "item"
-): Promise<boolean> {
+): Promise<VerificationResult> {
   // Check DB cache first
   const cached = await getCachedVerification(imageUrl, desiredColor, desiredMaterial, category);
   if (cached !== null) {
-    return cached;
+    console.log(`      ✓ [CACHED] Using cached result for ${desiredColor}${desiredMaterial ? ` + ${desiredMaterial}` : ''}`);
+    return {
+      isMatch: cached,
+      service: 'cached',
+      color: desiredColor,
+      material: desiredMaterial
+    };
   }
   
   const startTime = Date.now();
@@ -671,35 +685,55 @@ export async function verifyProduct(
   // Try Cloudflare first
   if (CF_ACCOUNT_ID && CF_API_TOKEN) {
     try {
+      console.log(`      🔍 [CLOUDFLARE] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
       result = await verifyWithCloudflare(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
       
       // Cache the result
       await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
       
-      return result;
+      console.log(`      ${result ? '✅' : '❌'} [CLOUDFLARE] Result: ${result ? 'MATCH' : 'NO MATCH'}`);
+      return {
+        isMatch: result,
+        service: 'cloudflare',
+        color: desiredColor,
+        material: desiredMaterial
+      };
     } catch (error: any) {
-      console.warn("CF verify failed:", error.message);
+      console.warn(`      ⚠️ [CLOUDFLARE] Verification failed: ${error.message}`);
     }
   }
   
   // Try Together AI
   if (TOGETHER_API_KEY) {
     try {
+      console.log(`      🔍 [TOGETHER AI] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
       result = await verifyWithTogetherAI(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
       
       // Cache the result
       await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
       
-      return result;
+      console.log(`      ${result ? '✅' : '❌'} [TOGETHER AI] Result: ${result ? 'MATCH' : 'NO MATCH'}`);
+      return {
+        isMatch: result,
+        service: 'together-ai',
+        color: desiredColor,
+        material: desiredMaterial
+      };
     } catch (error: any) {
-      console.warn("Together verify failed:", error.message);
+      console.warn(`      ⚠️ [TOGETHER AI] Verification failed: ${error.message}`);
     }
   }
   
   // Cache negative result to avoid retrying
   await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, false);
   
-  return false;
+  console.log(`      ❌ [NONE] No AI service available for verification`);
+  return {
+    isMatch: false,
+    service: 'none',
+    color: desiredColor,
+    material: desiredMaterial
+  };
 }
 
 async function verifyWithCloudflare(

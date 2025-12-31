@@ -1,7 +1,7 @@
 import fetch from "node-fetch";
 import { GoogleGenAI } from "@google/genai";
 import pLimit from "p-limit";
-import { verifyProduct } from "./aiService";
+import { verifyProduct, VerificationResult } from "./aiService";
 
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 
@@ -330,35 +330,35 @@ async function findMatchingProductImage(
         console.log(`    ✓ Filename match: Found "${keyword}" in URL`);
         
         // Step 3: Verify with AI (with caching)
-        const isVerified = await verifyProduct(imageUrl, desiredColor, desiredMaterial, productTitle, category);
-        if (isVerified) {
-          console.log(`    ✅ Gemini confirmed: Image matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
+        const verification = await verifyProduct(imageUrl, desiredColor, desiredMaterial, productTitle, category);
+        if (verification.isMatch) {
+          console.log(`    ✅ [${verification.service.toUpperCase()}] Confirmed: "${verification.color}"${verification.material ? ` + "${verification.material}"` : ''}`);
           return imageUrl;
         } else {
-          console.log(`    ⚠️ Gemini rejected filename match - continuing search...`);
+          console.log(`    ⚠️ [${verification.service.toUpperCase()}] Rejected: "${verification.color}"${verification.material ? ` + "${verification.material}"` : ''} - continuing search...`);
           // Continue searching other images
         }
       }
     }
   }
   
-  // Step 4: No filename match - check ALL images with Gemini Flash until we find a match
-  console.log(`    No filename match for "${desiredColor}". Checking all ${allImages.length} images with Gemini...`);
+  // Step 4: No filename match - check ALL images with AI until we find a match
+  console.log(`    No filename match for "${desiredColor}". Checking all ${allImages.length} images with AI...`);
   
   for (let i = 0; i < allImages.length; i++) {
     const imageUrl = allImages[i];
     console.log(`    Checking image ${i + 1}/${allImages.length}...`);
     
     try {
-      const isMatch = await verifyProduct(imageUrl, desiredColor, desiredMaterial, productTitle, category);
-      if (isMatch) {
-        console.log(`    ✅ Gemini confirmed: Image ${i + 1} matches "${desiredColor}"${desiredMaterial ? ` and "${desiredMaterial}"` : ''}`);
+      const verification = await verifyProduct(imageUrl, desiredColor, desiredMaterial, productTitle, category);
+      if (verification.isMatch) {
+        console.log(`    ✅ [${verification.service.toUpperCase()}] Image ${i + 1} matches "${verification.color}"${verification.material ? ` + "${verification.material}"` : ''}`);
         return imageUrl;
       } else {
-        console.log(`    ❌ Gemini rejected: Image ${i + 1} does not match.`);
+        console.log(`    ❌ [${verification.service.toUpperCase()}] Image ${i + 1} rejected for "${verification.color}"${verification.material ? ` + "${verification.material}"` : ''}`);
       }
     } catch (error) {
-      console.warn(`    ⚠️ Gemini check failed for image ${i + 1}:`, error);
+      console.warn(`    ⚠️ AI verification failed for image ${i + 1}:`, error);
     }
   }
   
