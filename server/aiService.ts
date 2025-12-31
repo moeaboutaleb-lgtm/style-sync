@@ -340,19 +340,28 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
   // #region agent log
   fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:339',message:'Cloudflare analysis entry',data:{imageBase64Length:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),startTime},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
   // #endregion
-  const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+  // Extract base64 data - Cloudflare expects just the base64 string without data URI prefix
+  let base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, '');
+  
+  // Validate base64 string
+  if (!base64Data || base64Data.length < 100) {
+    throw new Error('Invalid base64 image data: too short or empty');
+  }
+  
+  // Ensure base64 string is clean (remove any whitespace)
+  base64Data = base64Data.trim();
   
   // #region agent log
-  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:341',message:'Cloudflare base64 data prepared',data:{base64DataLength:base64Data?.length,originalLength:imageBase64?.length,startsWithDataUri:imageBase64?.startsWith('data:')},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
+  fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:343',message:'Cloudflare base64 data prepared',data:{base64DataLength:base64Data?.length,originalLength:imageBase64?.length,startsWithDataUri:imageBase64?.startsWith('data:'),base64DataPreview:base64Data?.substring(0,50),isValidBase64:base64Data?.match(/^[A-Za-z0-9+/=]+$/)?.length>0},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
   // #endregion
   
   const prompt = `Analyze this clothing item. Provide: name, category (Tops/Bottoms/Shoes/Outerwear/Accessories/Dresses), primary color, materials. JSON format: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
 
   try {
-    // Try array format first (original format)
+    // Cloudflare Workers AI expects image as a string (base64), not an array
     const requestBody = {
       prompt,
-      image: [base64Data],
+      image: base64Data,
       max_tokens: 300
     };
     // #region agent log
