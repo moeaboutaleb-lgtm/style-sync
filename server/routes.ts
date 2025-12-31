@@ -550,7 +550,10 @@ REQUIREMENTS:
       material: undefined,
     }));
     
-  } catch (parseError) {
+  } catch (parseError: any) {
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:553',message:'JSON parse error in generateStyleOutfit',data:{errorMessage:parseError.message,style:sanitizedStyle},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'A,B,E'})}).catch(()=>{});
+    // #endregion
     console.error(`Failed to parse AI response for ${sanitizedStyle}:`, parseError);
     return [];
   }
@@ -895,6 +898,9 @@ REQUIREMENTS:
             const claudeContent = message.content[0];
             if (claudeContent.type === "text") {
               content = claudeContent.text;
+              // #region agent log
+              fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:898',message:'Claude raw response',data:{responseLength:content.length,first200chars:content.substring(0,200),last200chars:content.substring(Math.max(0,content.length-200))},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'A,B,E'})}).catch(()=>{});
+              // #endregion
               console.log(`✅ Claude generated outfit successfully`);
             }
           } catch (error: any) {
@@ -927,6 +933,9 @@ REQUIREMENTS:
         if (content) {
           try {
             let sanitizedContent = content.trim();
+            // #region agent log
+            fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:929',message:'Before sanitization',data:{contentLength:content.length,first300:content.substring(0,300),startsWithCodeBlock:content.trim().startsWith('```')},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'B,E'})}).catch(()=>{});
+            // #endregion
             if (sanitizedContent.startsWith('```')) {
               const firstNewline = sanitizedContent.indexOf('\n');
               const lastCodeFence = sanitizedContent.lastIndexOf('```');
@@ -934,6 +943,9 @@ REQUIREMENTS:
                 sanitizedContent = sanitizedContent.substring(firstNewline + 1, lastCodeFence).trim();
               }
             }
+            // #region agent log
+            fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:938',message:'After sanitization',data:{sanitizedLength:sanitizedContent.length,first300:sanitizedContent.substring(0,300),last200:sanitizedContent.substring(Math.max(0,sanitizedContent.length-200))},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'B,E'})}).catch(()=>{});
+            // #endregion
             
             const response = JSON.parse(sanitizedContent);
             
