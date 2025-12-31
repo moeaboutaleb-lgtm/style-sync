@@ -351,11 +351,11 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
   try {
     const requestBody = {
       prompt,
-      image: [base64Data],
+      image: base64Data,
       max_tokens: 300
     };
     // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:353',message:'Cloudflare request body prepared',data:{imageArrayLength:requestBody.image?.length,imageFirstItemLength:requestBody.image?.[0]?.length,promptLength:requestBody.prompt?.length,hasCFAccountId:!!CF_ACCOUNT_ID,hasCFToken:!!CF_API_TOKEN},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:353',message:'Cloudflare request body prepared',data:{imageType:typeof requestBody.image,imageLength:typeof requestBody.image==='string'?requestBody.image?.length:requestBody.image?.length,promptLength:requestBody.prompt?.length,hasCFAccountId:!!CF_ACCOUNT_ID,hasCFToken:!!CF_API_TOKEN},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'B'})}).catch(()=>{});
     // #endregion
     const response = await fetch(
       `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/ai/run/@cf/llava-hf/llava-1.5-7b-hf`,
@@ -421,7 +421,7 @@ async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Pr
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo",
+        model: "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8",
         messages: [{
           role: "user",
           content: [
@@ -609,7 +609,7 @@ async function verifyWithCloudflare(
         },
         body: JSON.stringify({
           prompt,
-          image: [imageData.base64],
+          image: imageData.base64,
           max_tokens: 10
         })
       }
@@ -653,7 +653,7 @@ async function verifyWithTogetherAI(
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "meta-llama/Llama-3.2-11B-Vision-Instruct-Turbo",
+        model: "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8",
         messages: [{
           role: "user",
           content: [
