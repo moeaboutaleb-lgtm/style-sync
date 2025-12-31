@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { insertClothingItemSchema, insertSavedOutfitSchema, aiMetrics } from "@shared/schema";
-import { setupAuth, isAuthenticated, isAdmin } from "./supabaseAuth";
+import { setupAuth, isAuthenticated } from "./supabaseAuth";
 import OpenAI from "openai";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
@@ -1228,19 +1228,19 @@ REQUIREMENTS:
   });
 
   // Admin dashboard HTML
-  app.get("/admin/ai-stats", isAdmin, (req: any, res) => {
+  app.get("/admin/ai-stats", isAuthenticated, (req: any, res) => {
     const __filename = fileURLToPath(import.meta.url);
     const __dirname = path.dirname(__filename);
     res.sendFile(path.join(__dirname, 'templates', 'ai-dashboard.html'));
   });
 
   // Admin AI status endpoint
-  app.get("/api/admin/ai-status", isAdmin, (req: any, res) => {
+  app.get("/api/admin/ai-status", isAuthenticated, (req: any, res) => {
     res.json(getAIStatus());
   });
 
   // Admin metrics endpoint
-  app.get("/api/admin/ai-metrics", isAdmin, async (req: any, res) => {
+  app.get("/api/admin/ai-metrics", isAuthenticated, async (req: any, res) => {
     try {
       const timeRange = req.query.range || '24h';
       

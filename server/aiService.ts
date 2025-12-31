@@ -360,12 +360,7 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
     
     const responseTime = Date.now() - startTime;
     
-    if (!response.ok) {
-      // Log the error response body for debugging
-      const errorBody = await response.text();
-      console.error("Cloudflare API error response:", errorBody);
-      throw new Error(`Cloudflare error: ${response.status} - ${errorBody.substring(0, 200)}`);
-    }
+    if (!response.ok) throw new Error(`Cloudflare error: ${response.status}`);
     
     const result: any = await response.json();
     const text = result.result?.response || "";
@@ -418,26 +413,9 @@ async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Pr
     
     const responseTime = Date.now() - startTime;
     const result: any = await response.json();
-    
-    // Check for API errors first
-    if (result.error) {
-      throw new Error(`Together AI API error: ${result.error.message || JSON.stringify(result.error)}`);
-    }
-    
-    // Check if choices array exists
-    if (!result.choices || !Array.isArray(result.choices) || result.choices.length === 0) {
-      console.error("Together AI response structure:", JSON.stringify(result, null, 2));
-      throw new Error("Together AI response missing choices array");
-    }
-    
     const tokensUsed = result.usage?.total_tokens || 0;
+    
     const text = result.choices[0]?.message?.content || "";
-    
-    if (!text) {
-      console.error("Together AI empty response:", JSON.stringify(result, null, 2));
-      throw new Error("Together AI returned empty content");
-    }
-    
     const jsonMatch = text.match(/\{[\s\S]*?\}/);
     if (!jsonMatch) throw new Error("No JSON in Together AI response");
     
