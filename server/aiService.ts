@@ -417,8 +417,18 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
     const result: any = responseBodyJson;
     const text = result.result?.response || "";
     
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:412',message:'Cloudflare response parsed',data:{hasResult:!!result,hasResultResult:!!result?.result,hasResponse:!!result?.result?.response,textLength:text?.length,textPreview:text?.substring(0,500),fullResult:result},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'O'})}).catch(()=>{});
+    // #endregion
+    
+    console.log('Cloudflare response text:', text);
+    console.log('Cloudflare full result:', JSON.stringify(result, null, 2));
+    
     const jsonMatch = text.match(/\{[\s\S]*?\}/);
-    if (!jsonMatch) throw new Error("No JSON in Cloudflare response");
+    if (!jsonMatch) {
+      console.error('No JSON found in Cloudflare response. Full text:', text);
+      throw new Error("No JSON in Cloudflare response");
+    }
     
     const parsed = JSON.parse(jsonMatch[0]);
     
