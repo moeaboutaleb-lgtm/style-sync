@@ -349,9 +349,10 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
   const prompt = `Analyze this clothing item. Provide: name, category (Tops/Bottoms/Shoes/Outerwear/Accessories/Dresses), primary color, materials. JSON format: {"name": "...", "category": "...", "color": "...", "materials": ["..."]}`;
 
   try {
+    // Try array format first (original format)
     const requestBody = {
       prompt,
-      image: base64Data,
+      image: [base64Data],
       max_tokens: 300
     };
     // #region agent log
@@ -380,7 +381,17 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
     fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:363',message:'Cloudflare response received',data:{status:responseStatus,ok:responseOk,responseBodyKeys:responseBodyJson?Object.keys(responseBodyJson):null,responseBodyTextLength:responseBodyText?.length,responseBodyPreview:responseBodyText?.substring(0,500)},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'A'})}).catch(()=>{});
     // #endregion
     
-    if (!response.ok) throw new Error(`Cloudflare error: ${response.status}`);
+    if (!response.ok) {
+      const errorMessage = responseBodyJson?.errors?.[0]?.message || responseBodyJson?.error || responseBodyText?.substring(0, 500) || 'Unknown error';
+      console.error('Cloudflare API error details:', {
+        status: responseStatus,
+        statusText: response.statusText,
+        errorMessage,
+        responseBody: responseBodyJson,
+        requestBody: { promptLength: requestBody.prompt?.length, imageLength: requestBody.image?.length, imageType: typeof requestBody.image }
+      });
+      throw new Error(`Cloudflare error: ${response.status} - ${errorMessage}`);
+    }
     
     const result: any = responseBodyJson;
     const text = result.result?.response || "";
