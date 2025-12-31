@@ -641,6 +641,14 @@ Return ONLY valid JSON:
 // ============================================
 // 3. COLOR/FABRIC VERIFICATION (with DB Cache)
 // ============================================
+// 
+// Fallback chain for product verification:
+// 1. Cloudflare Workers AI (fast, cheap, byte array format required)
+// 2. Together AI (if Cloudflare fails or not configured)
+// 3. Returns false (no further fallback in aiService.ts)
+//
+// Note: fashionProductSearch.ts calls verifyProduct() from this file
+// and has its own unused verifyProductWithGemini() function for legacy purposes
 
 export async function verifyProduct(
   imageUrl: string,
@@ -703,6 +711,10 @@ async function verifyWithCloudflare(
   const imageData = await fetchImageAsBase64(imageUrl);
   if (!imageData) throw new Error("Failed to fetch image");
   
+  // Convert base64 to byte array (same format as analyzeWithCloudflare)
+  const buffer = Buffer.from(imageData.base64, 'base64');
+  const imageArray = Array.from(buffer);
+  
   let prompt = `Is this ${category} PRIMARILY ${desiredColor}? The main body must be ${desiredColor}, not just accents.`;
   if (desiredMaterial) {
     prompt += ` Also, is it made of ${desiredMaterial}?`;
@@ -720,7 +732,7 @@ async function verifyWithCloudflare(
         },
         body: JSON.stringify({
           prompt,
-          image: imageData.base64,
+          image: imageArray,  // Use byte array instead of base64 string
           max_tokens: 10
         })
       }
@@ -731,7 +743,8 @@ async function verifyWithCloudflare(
     if (!response.ok) throw new Error(`Cloudflare error: ${response.status}`);
     
     const result: any = await response.json();
-    const answer = (result.result?.response || "").toLowerCase();
+    // Check both description and response fields (Cloudflare changed response structure)
+    const answer = (result.result?.description || result.result?.response || "").toLowerCase();
     const isMatch = answer.includes("yes");
     
     await trackMetric("cloudflare", "color_verification", true, responseTime);
