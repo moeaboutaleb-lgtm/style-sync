@@ -751,11 +751,18 @@ async function verifyWithCloudflare(
   const buffer = Buffer.from(imageData.base64, 'base64');
   const imageArray = Array.from(buffer);
   
-  let prompt = `Is this ${category} PRIMARILY ${desiredColor}? The main body must be ${desiredColor}, not just accents.`;
-  if (desiredMaterial) {
-    prompt += ` Also, is it made of ${desiredMaterial}?`;
-  }
-  prompt += ` Answer yes or no.`;
+  let prompt = `You are verifying a product match.
+
+Product title: "${productTitle}"
+Required color: ${desiredColor}
+${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
+
+Look at the image and title together. Verify:
+1. Is the dominant visible color ${desiredColor}?
+${desiredMaterial ? `2. Does the material match ${desiredMaterial}? Check both the visual texture in the image AND any material mentioned in the title. If the title explicitly states a different material, it's a mismatch.` : ''}
+
+This is a strict verification - only confirm if you're confident both match.
+Answer: yes or no`;
   
   try {
     const response = await fetch(
@@ -801,9 +808,17 @@ async function verifyWithTogetherAI(
   category: string,
   startTime: number
 ): Promise<boolean> {
-  let prompt = `Is this ${category} primarily ${desiredColor}?`;
-  if (desiredMaterial) prompt += ` Is it made of ${desiredMaterial}?`;
-  prompt += ` Answer yes or no.`;
+  let prompt = `Verify this ${category} against requirements.
+
+Product: "${productTitle}"
+Must be: ${desiredColor}${desiredMaterial ? ` in ${desiredMaterial}` : ''}
+
+Check the image:
+- Color: Is ${desiredColor} the main/dominant color?
+${desiredMaterial ? `- Material: Does the visual texture and product title indicate ${desiredMaterial}? If the title mentions a different material, reject.` : ''}
+
+Be strict - reject if you see any mismatch.
+Answer: yes (matches) or no (mismatch)`;
   
   try {
     const response = await fetch("https://api.together.xyz/v1/chat/completions", {
