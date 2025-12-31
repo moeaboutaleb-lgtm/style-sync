@@ -27,7 +27,7 @@ if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS
 // Initialize Claude for outfit generation (primary)
 let anthropic: Anthropic | null = null;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-3-5-sonnet-20240620"; // Default to Claude 3.5 Sonnet (June 2024)
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-3-5-sonnet-latest"; // Use latest alias
 
 if (ANTHROPIC_API_KEY) {
   anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
@@ -897,7 +897,12 @@ REQUIREMENTS:
               console.log(`✅ Claude generated outfit successfully`);
             }
           } catch (error: any) {
-            console.error(`❌ Claude failed: ${error.message}`);
+            console.error(`❌ Claude failed:`, {
+              status: error.status,
+              message: error.message,
+              type: error.type,
+              fullError: JSON.stringify(error, null, 2).substring(0, 500)
+            });
             console.log("⚠️ Falling back to OpenAI...");
           }
         }
