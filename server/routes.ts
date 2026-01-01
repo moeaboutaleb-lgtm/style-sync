@@ -256,6 +256,38 @@ Respond with JSON only:
   }
 }
 
+// Helper: Fetch image and convert to base64 for Claude Vision
+async function fetchImageAsBase64(imageUrl: string): Promise<{ base64: string; mimeType: string } | null> {
+  try {
+    const response = await fetch(imageUrl);
+    
+    if (!response.ok) {
+      console.warn(`⚠️ Image fetch failed with status ${response.status}`);
+      return null;
+    }
+    
+    const contentType = response.headers.get('content-type');
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const mimeType = contentType && allowedTypes.includes(contentType) 
+      ? contentType 
+      : 'image/jpeg';
+    
+    if (contentType && !contentType.startsWith('image/')) {
+      console.warn(`⚠️ URL returned non-image content: ${contentType}`);
+      return null;
+    }
+    
+    const buffer = await response.arrayBuffer();
+    const base64 = Buffer.from(buffer).toString('base64');
+    
+    return { base64, mimeType };
+    
+  } catch (error: any) {
+    console.warn(`⚠️ Failed to fetch/convert image:`, error.message);
+    return null;
+  }
+}
+
 // Helper: Search for product with style-aware fallback
 // Now includes material in search for more accurate product matching
 async function searchProductWithRetry(
@@ -756,6 +788,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return {
             name: item.name,
             category: item.category,
+            color: item.color,
+            materials: item.materials,
             isUserSelected: true,
             imageUrl: imageUrl,
             id: item.id,
@@ -770,6 +804,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         imageUrl: item.imageUrl,
         id: item.id,
       }));
+
+      // NEW: Fetch user item images and convert to base64 for Claude Vision
+      console.log(`📸 Preparing user item images for Claude Vision...`);
+      const imageContents = await Promise.all(
+        userPiecesWithImages
+          .filter(item => item.imageUrl)
+          .map(async (item) => {
+            const base64Data = await fetchImageAsBase64(item.imageUrl!);
+            if (base64Data) {
+              return {
+                type: "image" as const,
+                source: {
+                  type: "base64" as const,
+                  media_type: base64Data.mimeType as "image/jpeg" | "image/png" | "image/webp",
+                  data: base64Data.base64
+                }
+              };
+            }
+            return null;
+          })
+      );
+
+      const validImages = imageContents.filter((img): img is NonNullable<typeof img> => img !== null);
+      console.log(`📸 Prepared ${validImages.length}/${selectedItems.length} user item images for Claude Vision`);
 
       // Compute effective layer count (auto-detects 2 layers when jacket selected)
       const layerPreference = computeLayerPreference(selectedItems, desiredLayerCount);
@@ -815,9 +873,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Get style-specific guidelines (fallback to Casual if unknown style)
         const styleGuide = STYLE_GUIDELINES[sanitizedStyle] || STYLE_GUIDELINES["Casual"];
         
-        // Build example format for AI
+        // Build example format for AI with NEW searchQuery field
         const styleExamples = missingCategories.map(cat => {
-          return `{ "name": "${genderPrefix} [item name]", "color": "[color]", "material": "[material]", "style": "[1-3 word fit/silhouette]", "category": "${cat}" }`;
+          return `{
+          "name": "${genderPrefix} [full descriptive name 6-10 words]",
+          "searchQuery": "[3-5 optimized search keywords]",
+          "color": "[Specific Color]",
+          "material": "[Specific Material]",
+          "style": "[detailed style attributes]",
+          "category": "${cat}",
+          "description": "[Why this completes the outfit]"
+        }`;
         }).join(",\n        ");
 
         // Build layer-specific instructions
@@ -845,7 +911,7 @@ The user's items feature: ${userColorPalette.join(", ")}. Suggest pieces that co
 
         const prompt = `You are a creative ${sanitizedStyle.toUpperCase()} fashion stylist who knows current trends.
 
-## ${sanitizedStyle.toUpperCase()} STYLE:
+## ${sanitizedStyle.toUpperCase()} STYLE GUIDELINES:
 ${styleGuide.brief}
 
 ${styleGuide.avoid}
@@ -854,54 +920,90 @@ ${layerInstructions}
 
 ---
 
-## USER'S SELECTED ITEMS:
+## USER'S SELECTED WARDROBE ITEMS:
 ${itemsWithDetails}
 
-Generate 3 stylish ${sanitizedStyle.toUpperCase()} outfit options with these categories: ${missingCategories.join(", ")}
+${validImages.length > 0 ? `I'm showing you ${validImages.length} photos of the user's actual wardrobe items below. Study them carefully to understand their style, colors, and how your suggestions should complement them.` : ''}
 
-Use your fashion knowledge to suggest on-trend pieces with appropriate colors, materials, and fits for the ${sanitizedStyle} aesthetic.
+---
 
-For each piece, include a "style" field with a concise 1-3 word description of the silhouette/fit (e.g., "relaxed straight-leg", "oversized boxy", "slim tapered").
+## YOUR TASK:
+Generate 3 complete ${sanitizedStyle.toUpperCase()} outfit options by suggesting items for: ${missingCategories.join(", ")}
 
+Each outfit should complement the user's selected items and match the ${sanitizedStyle} aesthetic.
+
+## CRITICAL - BE EXTREMELY DESCRIPTIVE FOR SEARCH SUCCESS:
+Each piece MUST include:
+- "name": A FULL descriptive product name (6-10 words) - e.g., "${genderPrefix} charcoal grey merino wool crewneck sweater" NOT just "sweater"
+- "searchQuery": Optimized search keywords (3-5 words) - e.g., "charcoal merino sweater crewneck"
+- "color": Specific color name (Navy Blue, Charcoal Grey, Olive Green, etc.)
+- "material": Specific material (Merino Wool, Cotton Twill, Italian Leather, etc.)
+- "style": Detailed style attributes (e.g., "slim fit, crew neck, ribbed trim")
+- "description": Why this piece completes the outfit (one sentence)
+- "category": Must match: ${missingCategories.join(", ")}
+
+## EXAMPLE FORMAT:
 {
   "outfits": [
     {
-      "name": "Creative ${sanitizedStyle} outfit name",
+      "name": "Smart Casual Look",
       "pieces": [
-        ${styleExamples}
+        {
+          "name": "${genderPrefix} charcoal grey merino wool crewneck sweater",
+          "searchQuery": "charcoal merino wool sweater crewneck",
+          "color": "Charcoal Grey",
+          "material": "Merino Wool",
+          "style": "slim fit, crew neck, ribbed trim",
+          "category": "Tops",
+          "description": "Elevates the outfit with texture while keeping it casual"
+        }
       ]
     }
   ]
 }
 
-REQUIREMENTS:
+## REQUIREMENTS:
+- Every "name" MUST be 6-10 words long and HIGHLY descriptive
 - Every "name" MUST start with "${genderPrefix}"
-- Include specific "color", "material", and "style" for each piece
-- "style" should be 1-3 words describing fit/silhouette only
-- "category" must match: ${missingCategories.join(", ")}
-- Provide exactly 3 outfit sets, each with ${missingCategories.length} pieces`;
+- Every piece MUST include "searchQuery" with 3-5 optimized keywords
+- Be SPECIFIC with colors (not "blue" but "Navy Blue" or "Sky Blue")
+- Be SPECIFIC with materials (not "cotton" but "Cotton Twill" or "Organic Cotton")
+- "style" should describe fit, cut, and design details
+- Choose items that are commonly available (think Zara, H&M, Uniqlo, ASOS)
+- Provide exactly 3 outfit sets
+- Each outfit must have ${missingCategories.length} pieces`;
 
         let content: string | null = null;
         
-        // Try Claude first (primary)
+        // Try Claude first (primary) - WITH VISION
         if (anthropic) {
           try {
-            console.log(`💎 Generating outfit with Claude (${CLAUDE_MODEL}) for ${sanitizedStyle}...`);
+            console.log(`💎 Generating outfit with Claude Vision (${CLAUDE_MODEL}) for ${sanitizedStyle}...`);
+            console.log(`📸 Sending ${validImages.length} user item images to Claude`);
+            
+            // Build message content: text prompt + user item images
+            const messageContent: Array<any> = [
+              {
+                type: "text",
+                text: prompt
+              },
+              ...validImages
+            ];
             
             const message = await anthropic.messages.create({
               model: CLAUDE_MODEL,
-              max_tokens: 2000,
+              max_tokens: 3000, // Increased for more detailed responses
               temperature: 0.85,
-              messages: [{ role: "user", content: prompt }]
+              messages: [{ role: "user", content: messageContent }]
             });
 
             const claudeContent = message.content[0];
             if (claudeContent.type === "text") {
               content = claudeContent.text;
               // #region agent log
-              fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:898',message:'Claude raw response',data:{responseLength:content.length,first200chars:content.substring(0,200),last200chars:content.substring(Math.max(0,content.length-200))},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'A,B,E'})}).catch(()=>{});
+              fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:vision-response',message:'Claude Vision raw response',data:{responseLength:content.length,imagesSent:validImages.length,first200chars:content.substring(0,200),last200chars:content.substring(Math.max(0,content.length-200))},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'vision-upgrade'})}).catch(()=>{});
               // #endregion
-              console.log(`✅ Claude generated outfit successfully`);
+              console.log(`✅ Claude Vision generated outfit successfully (${message.usage.input_tokens} input tokens, ${message.usage.output_tokens} output tokens)`);
             }
           } catch (error: any) {
             console.error(`❌ Claude failed:`, {
@@ -1004,13 +1106,15 @@ REQUIREMENTS:
               
               for (let i = 0; i < validPieces.length; i++) {
                 const piece = validPieces[i];
-                const itemName = piece.name;
+                const itemName = piece.searchQuery || piece.name; // NEW: Use searchQuery if available
                 const color = piece.color;
                 const material = piece.material;
                 const category = piece.category;
                 const pieceStyle = piece.style; // New: piece-specific style (e.g., "minimalist low-top")
                 
                 console.log(`  [${i + 1}/${validPieces.length}] Searching: "${itemName}" (${color || 'no color'}, ${material || 'no material'}, ${pieceStyle || 'no style'}) [${sanitizedStyle}]`);
+                console.log(`    Full AI piece: name="${piece.name}", searchQuery="${piece.searchQuery}", desc="${piece.description || 'none'}"`);
+                
                 const product = await searchProductWithRetry(itemName, category, gender, color, material, pieceStyle);
                 
                 if (product) {
@@ -1026,6 +1130,7 @@ REQUIREMENTS:
                     color: color,
                     material: material,
                     style: pieceStyle,
+                    aiDescription: piece.description, // NEW: Store AI's reasoning
                   });
                 } else {
                   console.log(`    ✗ NOT FOUND - trying next outfit set`);
