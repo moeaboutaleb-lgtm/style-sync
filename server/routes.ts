@@ -870,6 +870,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const sanitizedStyle = style.substring(0, 50);
         const genderPrefix = gender === "male" ? "men's" : "women's";
         
+        // Get current year dynamically
+        const currentYear = new Date().getFullYear();
+        
         // Get style-specific guidelines (fallback to Casual if unknown style)
         const styleGuide = STYLE_GUIDELINES[sanitizedStyle] || STYLE_GUIDELINES["Casual"];
         
@@ -910,6 +913,11 @@ The user's items feature: ${userColorPalette.join(", ")}. Suggest pieces that co
         }
 
         const prompt = `You are a creative ${sanitizedStyle.toUpperCase()} fashion stylist who knows current trends.
+
+Your expertise:
+- Understanding current ${currentYear} fashion trends and creating outfits that transform people into confident, stylish versions of themselves
+- Creating cohesive looks that complement a client's existing wardrobe
+- Selecting pieces that are actually available and easy to find online
 
 ## ${sanitizedStyle.toUpperCase()} STYLE GUIDELINES:
 ${styleGuide.brief}
@@ -1078,12 +1086,35 @@ Each piece MUST include:
               outfitSets = [{ name: "Default Outfit", pieces: [] }];
             }
             
-            console.log(`Got ${outfitSets.length} outfit sets from AI`);
+            // Display all AI-generated outfits first (before searching)
+            console.log(`\n${'='.repeat(80)}`);
+            console.log(`🤖 CLAUDE GENERATED ${outfitSets.length} OUTFIT OPTIONS FOR ${sanitizedStyle.toUpperCase()}`);
+            console.log(`${'='.repeat(80)}\n`);
+
+            outfitSets.forEach((outfit, idx) => {
+              console.log(`\n📋 OUTFIT OPTION ${idx + 1}: "${outfit.name}"`);
+              console.log(`${'─'.repeat(60)}`);
+              const pieces = outfit.pieces || [];
+              pieces.forEach((piece: any, pieceIdx: number) => {
+                console.log(`  ${pieceIdx + 1}. ${piece.name || 'Unnamed'}`);
+                console.log(`     └─ Category: ${piece.category || 'N/A'}`);
+                console.log(`     └─ Color: ${piece.color || 'N/A'} | Material: ${piece.material || 'N/A'}`);
+                console.log(`     └─ Search Query: "${piece.searchQuery || 'N/A'}"`);
+                console.log(`     └─ Reason: ${piece.description || 'N/A'}`);
+              });
+            });
+
+            console.log(`\n${'='.repeat(80)}`);
+            console.log(`🔍 NOW ATTEMPTING TO FIND PRODUCTS FOR EACH OUTFIT...`);
+            console.log(`${'='.repeat(80)}\n`);
             
             // Try each outfit set sequentially until one succeeds
             for (let outfitIndex = 0; outfitIndex < outfitSets.length; outfitIndex++) {
               const outfitSet = outfitSets[outfitIndex];
-              console.log(`\n=== Trying outfit set ${outfitIndex + 1}/${outfitSets.length}: "${outfitSet.name}" ===`);
+              
+              console.log(`\n${'█'.repeat(80)}`);
+              console.log(`🎯 ATTEMPTING OUTFIT SET ${outfitIndex + 1}/${outfitSets.length}: "${outfitSet.name}"`);
+              console.log(`${'█'.repeat(80)}\n`);
               
               // Validate pieces in this outfit set
               let validPieces = (outfitSet.pieces || []).filter((piece: any) => {
@@ -1094,11 +1125,11 @@ Each piece MUST include:
               });
               
               if (validPieces.length === 0) {
-                console.warn(`Outfit set ${outfitIndex + 1} has no valid pieces, skipping`);
+                console.warn(`⚠️  Outfit set ${outfitIndex + 1} has no valid pieces, skipping...\n`);
                 continue;
               }
               
-              console.log(`Outfit has ${validPieces.length} pieces to search for`);
+              console.log(`📝 This outfit has ${validPieces.length} pieces to search for\n`);
               
               // Search for ALL pieces in this outfit set
               const outfitResults: Array<any> = [];
@@ -1112,13 +1143,15 @@ Each piece MUST include:
                 const category = piece.category;
                 const pieceStyle = piece.style; // New: piece-specific style (e.g., "minimalist low-top")
                 
-                console.log(`  [${i + 1}/${validPieces.length}] Searching: "${itemName}" (${color || 'no color'}, ${material || 'no material'}, ${pieceStyle || 'no style'}) [${sanitizedStyle}]`);
-                console.log(`    Full AI piece: name="${piece.name}", searchQuery="${piece.searchQuery}", desc="${piece.description || 'none'}"`);
+                console.log(`\n  🔎 [${i + 1}/${validPieces.length}] SEARCHING FOR: ${category.toUpperCase()}`);
+                console.log(`     Name: "${piece.name}"`);
+                console.log(`     Search Query: "${itemName}"`);
+                console.log(`     Specs: ${color || 'any color'} | ${material || 'any material'} | ${pieceStyle || 'any style'}`);
                 
                 const product = await searchProductWithRetry(itemName, category, gender, color, material, pieceStyle);
                 
                 if (product) {
-                  console.log(`    ✓ Found: ${product.name}`);
+                  console.log(`     ✅ FOUND: ${product.name} (${product.brand} - ${product.price})`);
                   outfitResults.push({
                     name: product.name,
                     category: category,
@@ -1133,7 +1166,7 @@ Each piece MUST include:
                     aiDescription: piece.description, // NEW: Store AI's reasoning
                   });
                 } else {
-                  console.log(`    ✗ NOT FOUND - trying next outfit set`);
+                  console.log(`     ❌ NOT FOUND - Will try next outfit set...\n`);
                   allPiecesFound = false;
                   break;
                 }
@@ -1141,7 +1174,20 @@ Each piece MUST include:
               
               // If all pieces found, use this outfit set
               if (allPiecesFound && outfitResults.length === validPieces.length) {
-                console.log(`✓ Outfit set ${outfitIndex + 1} complete! Using it.`);
+                console.log(`\n${'█'.repeat(80)}`);
+                console.log(`✅ SUCCESS! OUTFIT SET ${outfitIndex + 1} COMPLETE - ALL ${validPieces.length} PIECES FOUND`);
+                console.log(`${'█'.repeat(80)}\n`);
+
+                console.log(`📦 FINAL PRODUCTS SELECTED:\n`);
+                outfitResults.forEach((result, idx) => {
+                  console.log(`  ${idx + 1}. ${result.name}`);
+                  console.log(`     └─ Brand: ${result.brand} | Price: ${result.price}`);
+                  console.log(`     └─ Category: ${result.category}`);
+                  console.log(`     └─ AI Reason: ${result.aiDescription || 'N/A'}`);
+                });
+
+                console.log(`\n${'='.repeat(80)}\n`);
+                
                 aiSuggestions = outfitResults;
                 break;
               }
