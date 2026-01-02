@@ -139,6 +139,21 @@ async function checkMetroCanBundle() {
 }
 
 async function startMetro(expoPublicDomain) {
+  // #region agent log
+  const fs = require('fs');
+  try {
+    fs.appendFileSync('/Users/mahmoudaboutaleb/.cursor/worktrees/Style-Sync/.cursor/debug.log', JSON.stringify({
+      sessionId: 'debug-session',
+      runId: 'pre-fix',
+      hypothesisId: 'A',
+      location: 'scripts/build.cjs:startMetro',
+      message: 'Starting Metro build process',
+      data: { expoPublicDomain, timestamp: Date.now() },
+      timestamp: Date.now()
+    }) + '\n');
+  } catch (e) {}
+  // #endregion
+  
   const isRunning = await checkMetroHealth();
   if (isRunning) {
     console.log("Metro already running");
@@ -172,6 +187,20 @@ async function startMetro(expoPublicDomain) {
       const output = data.toString().trim();
       if (output) {
         console.error(`[Metro Error] ${output}`);
+        // #region agent log
+        const fs = require('fs');
+        try {
+          fs.appendFileSync('/Users/mahmoudaboutaleb/.cursor/worktrees/Style-Sync/.cursor/debug.log', JSON.stringify({
+            sessionId: 'debug-session',
+            runId: 'pre-fix',
+            hypothesisId: 'A',
+            location: 'scripts/build.cjs:metro-stderr',
+            message: 'Metro error detected',
+            data: { error: output, timestamp: Date.now() },
+            timestamp: Date.now()
+          }) + '\n');
+        } catch (e) {}
+        // #endregion
         // Store error for later display
         metroErrors.push(output);
         // Keep only last 50 error lines to avoid memory issues
@@ -226,6 +255,20 @@ async function downloadFile(url, outputPath) {
     const response = await fetch(url, { signal: controller.signal });
 
     if (!response.ok) {
+      // #region agent log
+      const fs = require('fs');
+      try {
+        fs.appendFileSync('/Users/mahmoudaboutaleb/.cursor/worktrees/Style-Sync/.cursor/debug.log', JSON.stringify({
+          sessionId: 'debug-session',
+          runId: 'pre-fix',
+          hypothesisId: 'A',
+          location: 'scripts/build.cjs:downloadFile',
+          message: 'Bundle download failed',
+          data: { url, status: response.status, timestamp: Date.now() },
+          timestamp: Date.now()
+        }) + '\n');
+      } catch (e) {}
+      // #endregion
       // If HTTP 500, try to get response body for more details
       let errorDetails = `HTTP ${response.status}`;
       if (response.status === 500) {
@@ -233,6 +276,19 @@ async function downloadFile(url, outputPath) {
           const text = await response.text();
           if (text) {
             errorDetails += `: ${text.substring(0, 500)}`;
+            // #region agent log
+            try {
+              fs.appendFileSync('/Users/mahmoudaboutaleb/.cursor/worktrees/Style-Sync/.cursor/debug.log', JSON.stringify({
+                sessionId: 'debug-session',
+                runId: 'pre-fix',
+                hypothesisId: 'A',
+                location: 'scripts/build.cjs:downloadFile-error',
+                message: 'Bundle error details',
+                data: { errorText: text.substring(0, 500), timestamp: Date.now() },
+                timestamp: Date.now()
+              }) + '\n');
+            } catch (e) {}
+            // #endregion
           }
         } catch {
           // Ignore errors reading response body
