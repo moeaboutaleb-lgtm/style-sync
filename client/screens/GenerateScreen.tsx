@@ -189,12 +189,20 @@ export default function GenerateScreen() {
       return item ? { ...item, isSelected: true } : null;
     }).filter(Boolean);
 
+    // Find the current outfit for this style
+    const currentOutfit = generatedOutfits.find(o => o.style === style);
+
     try {
       const response = await client.post("/api/outfits/refresh", {
         selectedItems: itemsToSend,
         style,
         gender: selectedGender,
-        desiredLayerCount
+        desiredLayerCount,
+        previousOutfit: currentOutfit ? {
+          name: currentOutfit.outfitName || `${style} Edit`,
+          pieces: currentOutfit.pieces || [],
+          remainingOutfits: currentOutfit.remainingOutfits || [] // NEW: Include remaining outfits
+        } : undefined
       });
       
       const refreshedOutfit = { style, ...response.data };

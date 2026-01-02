@@ -295,12 +295,16 @@ async function generateOutfitForStyle(
   selectedItems: Array<{ id: string; name: string; category: string; source: string; isSelected: boolean; color?: string | null; materials?: string[] }>,
   style: string,
   gender: "male" | "female",
-  desiredLayerCount?: number | null
+  desiredLayerCount?: number | null,
+  previousOutfit?: { name: string; pieces: Array<any> }
 ): Promise<{
   pieces: Array<any>;
   compatible: boolean;
   compatibilityReason: string;
   selectedItemsWithImages: Array<any>;
+  outfitName?: string;
+  remainingOutfits?: Array<{ name: string; pieces: Array<any> }>;
+  selectedOutfitIndex?: number;
 }> {
   // Check compatibility (informational only - does NOT affect generation)
   console.log(`Checking style compatibility for ${style}...`);
@@ -383,6 +387,10 @@ async function generateOutfitForStyle(
   }
 
   let aiSuggestions: Array<any> = [];
+  let outfitSets: Array<{ name: string; pieces: Array<any> }> = []; // Declare outside to access at return
+  let selectedOutfitSetName: string | undefined = undefined;
+  let selectedOutfitIndex: number | undefined = undefined;
+  
   if (missingCategories.length > 0) {
     // Extract user's color palette for color coordination
     const userColors = selectedItems
@@ -445,6 +453,24 @@ The user wants ${layerPreference.effectiveLayers} top layers.`;
 The user's items feature: ${userColorPalette.join(", ")}. Suggest pieces that complement these colors.`;
     }
 
+    // Build previous outfit section for refresh
+    let previousOutfitSection = "";
+    if (previousOutfit) {
+      const previousPieces = previousOutfit.pieces
+        .filter((p: any) => !p.isUserSelected)
+        .map((p: any) => `- ${p.name} (${p.category}, ${p.color || 'any color'}, ${p.material || 'any material'})`)
+        .join("\n");
+      
+      previousOutfitSection = `
+---
+## PREVIOUS OUTFIT (for reference):
+The user previously saw an outfit named "${previousOutfit.name}" with these AI-suggested pieces:
+${previousPieces}
+
+Generate a fresh, alternative outfit that feels different from the previous one while staying true to ${sanitizedStyle} style.
+`;
+    }
+
     const prompt = `You are a creative ${sanitizedStyle.toUpperCase()} fashion stylist who knows current trends.
 
 Your expertise:
@@ -465,9 +491,8 @@ ${layerInstructions}
 ${itemsWithDetails}
 
 ${validImages.length > 0 ? `I'm showing you ${validImages.length} photos of the user's actual wardrobe items below. Study them carefully to understand their style, colors, and how your suggestions should complement them.` : ''}
-
+${previousOutfitSection}
 ---
-
 ## YOUR TASK:
 Generate 3 complete ${sanitizedStyle.toUpperCase()} outfit options by suggesting items for: ${missingCategories.join(", ")}
 
@@ -596,7 +621,7 @@ Each piece MUST include:
         const response = JSON.parse(sanitizedContent);
         
         // Handle new outfit sets format or fall back to old format
-        let outfitSets: Array<{ name: string; pieces: Array<any> }> = [];
+        outfitSets = [];
         
         if (response.outfits && Array.isArray(response.outfits)) {
           // New format: 3 complete outfit sets
@@ -644,8 +669,19 @@ Each piece MUST include:
         console.log(`🔍 NOW ATTEMPTING TO FIND PRODUCTS FOR EACH OUTFIT...`);
         console.log(`${'='.repeat(80)}\n`);
         
-        // Try each outfit set sequentially until one succeeds
-        for (let outfitIndex = 0; outfitIndex < outfitSets.length; outfitIndex++) {
+        // Create array of outfit indices and shuffle them for random selection
+        const outfitIndices = Array.from({ length: outfitSets.length }, (_, i) => i);
+        // Shuffle array for random order (Fisher-Yates shuffle)
+        for (let i = outfitIndices.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [outfitIndices[i], outfitIndices[j]] = [outfitIndices[j], outfitIndices[i]];
+        }
+
+        // selectedOutfitSetName and selectedOutfitIndex already declared above
+        aiSuggestions = [];
+
+        // Try outfits in random order
+        for (const outfitIndex of outfitIndices) {
           const outfitSet = outfitSets[outfitIndex];
           
           console.log(`\n${'█'.repeat(80)}`);
@@ -673,11 +709,11 @@ Each piece MUST include:
           
           for (let i = 0; i < validPieces.length; i++) {
             const piece = validPieces[i];
-            const itemName = piece.searchQuery || piece.name; // NEW: Use searchQuery if available
+            const itemName = piece.searchQuery || piece.name;
             const color = piece.color;
             const material = piece.material;
             const category = piece.category;
-            const pieceStyle = piece.style; // New: piece-specific style (e.g., "minimalist low-top")
+            const pieceStyle = piece.style;
             
             console.log(`\n  🔎 [${i + 1}/${validPieces.length}] SEARCHING FOR: ${category.toUpperCase()}`);
             console.log(`     Name: "${piece.name}"`);
@@ -699,7 +735,7 @@ Each piece MUST include:
                 color: color,
                 material: material,
                 style: pieceStyle,
-                aiDescription: piece.description, // NEW: Store AI's reasoning
+                aiDescription: piece.description,
               });
             } else {
               console.log(`     ❌ NOT FOUND - Will try next outfit set...\n`);
@@ -708,10 +744,10 @@ Each piece MUST include:
             }
           }
           
-          // If all pieces found, use this outfit set
+          // If all pieces found, use this outfit set and break
           if (allPiecesFound && outfitResults.length === validPieces.length) {
             console.log(`\n${'█'.repeat(80)}`);
-            console.log(`✅ SUCCESS! OUTFIT SET ${outfitIndex + 1} COMPLETE - ALL ${validPieces.length} PIECES FOUND`);
+            console.log(`✅ SUCCESS! OUTFIT SET "${outfitSet.name}" COMPLETE - ALL ${validPieces.length} PIECES FOUND`);
             console.log(`${'█'.repeat(80)}\n`);
 
             console.log(`📦 FINAL PRODUCTS SELECTED:\n`);
@@ -725,7 +761,9 @@ Each piece MUST include:
             console.log(`\n${'='.repeat(80)}\n`);
             
             aiSuggestions = outfitResults;
-            break;
+            selectedOutfitSetName = outfitSet.name;
+            selectedOutfitIndex = outfitIndex;
+            break; // Exit loop - we found a working outfit
           }
         }
         
@@ -781,17 +819,30 @@ Each piece MUST include:
     }
   }
 
+  // Build remaining outfits (all except the selected one)
+  const remainingOutfits = outfitSets.length > 0 && selectedOutfitIndex !== undefined
+    ? outfitSets
+        .map((os, idx) => ({ name: os.name, pieces: os.pieces, originalIndex: idx }))
+        .filter((_, idx) => idx !== selectedOutfitIndex)
+        .map(({ name, pieces }) => ({ name, pieces }))
+    : [];
+
   const outfit = {
     pieces: [...userPieces, ...aiSuggestions],
     compatible: compatibility.compatible,
     compatibilityReason: compatibility.reason,
     selectedItemsWithImages: userPiecesWithImages,
+    outfitName: selectedOutfitSetName,
+    remainingOutfits: remainingOutfits.length > 0 ? remainingOutfits : undefined,
+    selectedOutfitIndex: selectedOutfitIndex,
   };
 
   console.log(`\n=== FINAL OUTFIT ===`);
   console.log(`User pieces: ${userPieces.length}`);
   console.log(`AI suggestions: ${aiSuggestions.length}`);
   console.log(`Total pieces: ${outfit.pieces.length}`);
+  console.log(`Outfit name: ${outfit.outfitName || 'N/A'}`);
+  console.log(`Remaining outfits: ${remainingOutfits.length}`);
   console.log(`Piece details:`, outfit.pieces.map(p => `${p.name} (${p.category})`));
   console.log(`===================\n`);
 
@@ -1296,7 +1347,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Refresh outfit for a single style (uses same logic as generate)
+  // Refresh outfit for a single style (tries remaining outfits first, then generates new ones)
   app.post("/api/outfits/refresh", isAuthenticated, async (req: any, res) => {
     try {
       console.log("Outfit refresh request:");
@@ -1305,15 +1356,134 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Validate request body (same schema as generate)
       const validatedRequest = outfitRequestSchema.parse(req.body);
       const { selectedItems, style, gender, desiredLayerCount } = validatedRequest;
+      
+      // Extract previous outfit from request body (optional)
+      const previousOutfit = req.body.previousOutfit as { 
+        name: string; 
+        pieces: Array<any>;
+        remainingOutfits?: Array<{ name: string; pieces: Array<any> }>;
+      } | undefined;
 
       // Check if OpenAI is configured
       if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
         return res.status(503).json({ error: "AI service not configured" });
       }
 
-      // Use shared generation function (same exact logic as generate)
       const userId = req.user.id;
-      const outfit = await generateOutfitForStyle(userId, selectedItems, style, gender, desiredLayerCount);
+
+      // NEW: Try remaining outfits first if available
+      if (previousOutfit?.remainingOutfits && previousOutfit.remainingOutfits.length > 0) {
+        console.log(`🔄 Trying ${previousOutfit.remainingOutfits.length} remaining outfit(s) from original generation...`);
+        
+        // Build user pieces with images (same as generate)
+        const userPiecesWithImages = await Promise.all(
+          selectedItems.map(async (item) => {
+            let imageUrl: string | null = null;
+            if (item.id) {
+              imageUrl = await storage.getClothingItemImage(item.id, userId);
+            }
+            return {
+              name: item.name,
+              category: item.category,
+              color: item.color,
+              materials: item.materials,
+              isUserSelected: true,
+              imageUrl: imageUrl,
+              id: item.id,
+            };
+          })
+        );
+        
+        const userPieces = userPiecesWithImages.map(item => ({
+          name: item.name,
+          category: item.category,
+          isUserSelected: true,
+          imageUrl: item.imageUrl,
+          id: item.id,
+        }));
+
+        // Check compatibility
+        const compatibility = await checkStyleCompatibility(selectedItems, style);
+        
+        // Shuffle remaining outfits for random selection
+        const remainingIndices = Array.from({ length: previousOutfit.remainingOutfits.length }, (_, i) => i);
+        for (let i = remainingIndices.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [remainingIndices[i], remainingIndices[j]] = [remainingIndices[j], remainingIndices[i]];
+        }
+        
+        // Try each remaining outfit
+        for (const idx of remainingIndices) {
+          const outfitSet = previousOutfit.remainingOutfits[idx];
+          
+          console.log(`\n🎯 Trying remaining outfit "${outfitSet.name}" (${idx + 1}/${previousOutfit.remainingOutfits.length})...`);
+          
+          // Try to find products for this outfit set
+          const outfitResults: Array<any> = [];
+          let allPiecesFound = true;
+          
+          for (const piece of outfitSet.pieces) {
+            const product = await searchProductWithRetry(
+              piece.searchQuery || piece.name,
+              piece.category,
+              gender,
+              piece.color,
+              piece.material,
+              piece.style
+            );
+            
+            if (product) {
+              outfitResults.push({
+                name: product.name,
+                category: piece.category,
+                isUserSelected: false,
+                brand: product.brand,
+                price: product.price,
+                imageUrl: product.imageUrl,
+                buyUrl: product.buyUrl,
+                color: piece.color,
+                material: piece.material,
+                style: piece.style,
+                aiDescription: piece.description,
+              });
+            } else {
+              allPiecesFound = false;
+              break;
+            }
+          }
+          
+          if (allPiecesFound && outfitResults.length === outfitSet.pieces.length) {
+            // Success! Use this remaining outfit
+            console.log(`✅ Successfully found products for remaining outfit "${outfitSet.name}"`);
+            
+            const remainingOutfits = previousOutfit.remainingOutfits.filter((_, i) => i !== idx);
+            
+            const outfit = {
+              pieces: [...userPieces, ...outfitResults],
+              compatible: compatibility.compatible,
+              compatibilityReason: compatibility.reason,
+              selectedItemsWithImages: userPiecesWithImages,
+              outfitName: outfitSet.name,
+              remainingOutfits: remainingOutfits.length > 0 ? remainingOutfits : undefined,
+              selectedOutfitIndex: idx,
+            };
+            
+            return res.json(outfit);
+          }
+        }
+        
+        console.log(`⚠️ All ${previousOutfit.remainingOutfits.length} remaining outfits failed, generating new ones...`);
+      }
+      
+      // If no remaining outfits or all failed, generate new ones with previous outfit context
+      const outfit = await generateOutfitForStyle(
+        userId, 
+        selectedItems, 
+        style, 
+        gender, 
+        desiredLayerCount,
+        previousOutfit // Pass previous outfit for variation
+      );
 
       res.json(outfit);
     } catch (error) {
