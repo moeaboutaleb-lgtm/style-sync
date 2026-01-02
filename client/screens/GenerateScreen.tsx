@@ -95,6 +95,7 @@ export default function GenerateScreen() {
   
   const [generatedOutfits, setGeneratedOutfits] = useState<any[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [refreshingStyles, setRefreshingStyles] = useState<Set<string>>(new Set());
   
   const [showResultsModal, setShowResultsModal] = useState(false);
   const [selectedOutfitDetail, setSelectedOutfitDetail] = useState<any | null>(null);
@@ -175,6 +176,56 @@ export default function GenerateScreen() {
     } catch (e) {
       console.log(e);
       return null;
+    }
+  };
+
+  const handleRefreshStyle = async (style: StyleType) => {
+    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    
+    setRefreshingStyles(prev => new Set(prev).add(style));
+    
+    const itemsToSend = selectedItems.map((id) => {
+      const item = wardrobeItems.find((w: any) => w.id === id);
+      return item ? { ...item, isSelected: true } : null;
+    }).filter(Boolean);
+
+    try {
+      const response = await client.post("/api/outfits/refresh", {
+        selectedItems: itemsToSend,
+        style,
+        gender: selectedGender,
+        desiredLayerCount
+      });
+      
+      const refreshedOutfit = { style, ...response.data };
+      
+      // Update the specific style in generatedOutfits
+      setGeneratedOutfits(prev => {
+        const updated = prev.map(outfit => 
+          outfit.style === style ? refreshedOutfit : outfit
+        );
+        // If style doesn't exist yet, add it
+        if (!updated.find(o => o.style === style)) {
+          updated.push(refreshedOutfit);
+        }
+        return updated;
+      });
+      
+      // If this is the currently viewed outfit, update it
+      if (selectedOutfitDetail?.style === style) {
+        setSelectedOutfitDetail(refreshedOutfit);
+      }
+      
+      if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (e) {
+      console.error("Error refreshing outfit:", e);
+      Alert.alert("Refresh Failed", "Could not refresh this outfit. Please try again.");
+    } finally {
+      setRefreshingStyles(prev => {
+        const next = new Set(prev);
+        next.delete(style);
+        return next;
+      });
     }
   };
 
@@ -284,7 +335,18 @@ export default function GenerateScreen() {
                   <Text style={[styles.detailTitle, { color: theme.colors.text }]}>
                     {selectedOutfitDetail.style.toUpperCase()}
                   </Text>
-                  <View style={{ width: 40 }} />
+                  <TouchableOpacity
+                    style={styles.roundBtn}
+                    onPress={() => handleRefreshStyle(selectedOutfitDetail.style)}
+                    disabled={refreshingStyles.has(selectedOutfitDetail.style)}
+                    activeOpacity={0.6}
+                  >
+                    {refreshingStyles.has(selectedOutfitDetail.style) ? (
+                      <ActivityIndicator size="small" color={theme.colors.text} />
+                    ) : (
+                      <Ionicons name="sync-outline" size={20} color={theme.colors.text} />
+                    )}
+                  </TouchableOpacity>
                 </View>
 
                 <ScrollView contentContainerStyle={styles.detailScroll}>
@@ -373,16 +435,45 @@ export default function GenerateScreen() {
                 </View>
               ) : (
                 <ScrollView contentContainerStyle={styles.resultsScroll}>
-                  {generatedOutfits.map((outfit, index) => (
-                    <TouchableOpacity 
-                      key={index} 
-                      style={[styles.resultCard, { borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceCard }]}
-                      onPress={() => setSelectedOutfitDetail(outfit)}
-                    >
-                      <View style={styles.resultCardHeader}>
-                        <Text style={[styles.resultStyle, { color: theme.colors.text }]}>{outfit.style.toUpperCase()}</Text>
-                        <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
-                      </View>
+                  {generatedOutfits.map((outfit, index) => {
+                    const isRefreshing = refreshingStyles.has(outfit.style);
+                    return (
+                      <View 
+                        key={index} 
+                        style={[styles.resultCard, { borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceCard }]}
+                      >
+                        <View style={styles.resultCardHeader}>
+                          <Text style={[styles.resultStyle, { color: theme.colors.text }]}>{outfit.style.toUpperCase()}</Text>
+                          <View style={styles.resultCardHeaderRight}>
+                            <TouchableOpacity
+                              style={[styles.refreshButton, { borderColor: theme.colors.border }]}
+                              onPress={(e) => {
+                                e.stopPropagation();
+                                handleRefreshStyle(outfit.style);
+                              }}
+                              disabled={isRefreshing}
+                              activeOpacity={0.6}
+                            >
+                              {isRefreshing ? (
+                                <ActivityIndicator size="small" color={theme.colors.textSecondary} />
+                              ) : (
+                                <Ionicons name="sync-outline" size={16} color={theme.colors.textSecondary} />
+                              )}
+                            </TouchableOpacity>
+                            <TouchableOpacity 
+                              onPress={() => setSelectedOutfitDetail(outfit)}
+                              activeOpacity={0.7}
+                            >
+                              <Ionicons name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                        
+                        <TouchableOpacity 
+                          style={styles.resultCardContent}
+                          onPress={() => setSelectedOutfitDetail(outfit)}
+                          activeOpacity={0.7}
+                        >
                       
                       <View style={styles.miniPreviewRow}>
                         {outfit.pieces.slice(0, 4).map((p: any, i: number) => (
@@ -397,11 +488,13 @@ export default function GenerateScreen() {
                         )}
                       </View>
 
-                      <Text style={[styles.compatibilityText, { color: outfit.compatible ? theme.colors.success : theme.colors.error }]}>
-                        {outfit.compatible ? "High Compatibility" : "Review Needed"}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                          <Text style={[styles.compatibilityText, { color: outfit.compatible ? theme.colors.success : theme.colors.error }]}>
+                            {outfit.compatible ? "High Compatibility" : "Review Needed"}
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
                   {isGenerating && (
                     <View style={styles.inlineLoading}>
                       <ActivityIndicator size="small" color={theme.colors.text} />
@@ -457,11 +550,22 @@ const styles = StyleSheet.create({
 
   resultsScroll: { padding: SPACING.l },
   resultCard: { borderWidth: 1, padding: SPACING.m, marginBottom: SPACING.m, borderRadius: 4 },
+  resultCardContent: { flex: 1 },
   resultCardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  resultCardHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   resultStyle: { fontSize: 16, fontFamily: TYPOGRAPHY.serif, letterSpacing: 1 },
   miniPreviewRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   miniPreviewImg: { width: 40, height: 40, borderRadius: 2, overflow: 'hidden' },
   compatibilityText: { fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
+  refreshButton: { 
+    width: 32, 
+    height: 32, 
+    borderRadius: 16, 
+    borderWidth: 1, 
+    justifyContent: 'center', 
+    alignItems: 'center',
+    backgroundColor: 'transparent'
+  },
   
   inlineLoading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 20 },
   inlineLoadingText: { fontSize: 12, letterSpacing: 1 },
