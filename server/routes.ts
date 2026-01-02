@@ -982,6 +982,7 @@ Each piece MUST include:
 - Each outfit must have ${missingCategories.length} pieces`;
 
         let content: string | null = null;
+        let aiProvider: string = "Unknown"; // Track which AI generated the response
         
         // Try Claude first (primary) - WITH VISION
         if (anthropic) {
@@ -1008,6 +1009,7 @@ Each piece MUST include:
             const claudeContent = message.content[0];
             if (claudeContent.type === "text") {
               content = claudeContent.text;
+              aiProvider = "CLAUDE VISION"; // Track that Claude was used
               // #region agent log
               fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:vision-response',message:'Claude Vision raw response',data:{responseLength:content.length,imagesSent:validImages.length,first200chars:content.substring(0,200),last200chars:content.substring(Math.max(0,content.length-200))},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'vision-upgrade'})}).catch(()=>{});
               // #endregion
@@ -1038,6 +1040,7 @@ Each piece MUST include:
           });
           
           content = completion.choices[0].message.content;
+          aiProvider = "OPENAI (GPT-4O-MINI)"; // Track that OpenAI was used
           console.log(`✅ OpenAI generated outfit successfully`);
         }
         if (content) {
@@ -1086,9 +1089,9 @@ Each piece MUST include:
               outfitSets = [{ name: "Default Outfit", pieces: [] }];
             }
             
-            // Display all AI-generated outfits first (before searching)
+            // Display all AI-generated outfits first (before searching) - WITH DYNAMIC AI PROVIDER
             console.log(`\n${'='.repeat(80)}`);
-            console.log(`🤖 CLAUDE GENERATED ${outfitSets.length} OUTFIT OPTIONS FOR ${sanitizedStyle.toUpperCase()}`);
+            console.log(`🤖 ${aiProvider} GENERATED ${outfitSets.length} OUTFIT OPTIONS FOR ${sanitizedStyle.toUpperCase()}`);
             console.log(`${'='.repeat(80)}\n`);
 
             outfitSets.forEach((outfit, idx) => {
