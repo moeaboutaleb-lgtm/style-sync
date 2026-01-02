@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, Dimensions, Animated } from 'react-native';
-import Svg, { Path, Defs, Pattern, Line, Rect, G, Circle } from 'react-native-svg';
+import Svg, { Path, Defs, Pattern, Line, Rect, G, Circle, Image as SvgImage } from 'react-native-svg';
 import { useTheme } from '@/hooks/useTheme';
 import { TYPOGRAPHY, SPACING } from '@/constants/theme';
 import { LinearGradient } from 'expo-linear-gradient';
+import { getAuthClient } from '../../lib/authClient';
 
 const { width } = Dimensions.get('window');
 
@@ -13,6 +14,7 @@ interface AvatarPiece {
   color?: string;
   material?: string;
   isUserSelected?: boolean;
+  imageUrl?: string;
 }
 
 interface PremiumAvatarProps {
@@ -127,6 +129,11 @@ const GarmentPaths = {
 export const PremiumAvatar: React.FC<PremiumAvatarProps> = ({ gender, pieces }) => {
   const { fullTheme, isDark } = useTheme();
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  
+  // Sketch fetching state
+  const [sketchImages, setSketchImages] = useState<Record<string, string>>({});
+  const [loadingSketches, setLoadingSketches] = useState<Set<string>>(new Set());
+  const client = getAuthClient();
 
   useEffect(() => {
     fadeAnim.setValue(0);
@@ -135,6 +142,38 @@ export const PremiumAvatar: React.FC<PremiumAvatarProps> = ({ gender, pieces }) 
       duration: 1200, 
       useNativeDriver: true 
     }).start();
+  }, [pieces]);
+
+  // Fetch sketches
+  useEffect(() => {
+    let isMounted = true;
+    pieces.forEach(async (piece) => {
+      if (piece.imageUrl && !sketchImages[piece.imageUrl] && !loadingSketches.has(piece.imageUrl)) {
+        setLoadingSketches(prev => {
+            const next = new Set(prev);
+            next.add(piece.imageUrl!);
+            return next;
+        });
+        
+        try {
+          const response = await client.post('/api/sketch-image', { image: piece.imageUrl });
+          if (isMounted && response.data.image) {
+            setSketchImages(prev => ({ ...prev, [piece.imageUrl!]: response.data.image }));
+          }
+        } catch (e) {
+          console.error('Failed to load sketch for', piece.name, e);
+        } finally {
+          if (isMounted) {
+            setLoadingSketches(prev => {
+                const next = new Set(prev);
+                next.delete(piece.imageUrl!);
+                return next;
+            });
+          }
+        }
+      }
+    });
+    return () => { isMounted = false; };
   }, [pieces]);
 
   const getHex = (colorName?: string) => {
@@ -200,99 +239,139 @@ export const PremiumAvatar: React.FC<PremiumAvatarProps> = ({ gender, pieces }) 
             {/* DRESS OR SEPARATES */}
             {dress ? (
               <G transform="translate(0, 25)">
-                {/* Watercolor wash */}
-                <Path
-                  d={GarmentPaths.dress}
-                  fill={getHex(dress.color)}
-                  opacity={getMaterialPattern(dress.material, getHex(dress.color), isDark).fillOpacity}
-                />
-                {/* Material pattern overlay */}
-                {getMaterialPattern(dress.material, getHex(dress.color), isDark).patternId && (
-                  <Path
-                    d={GarmentPaths.dress}
-                    fill={`url(#${getMaterialPattern(dress.material, getHex(dress.color), isDark).patternId})`}
-                  />
+                {dress.imageUrl && sketchImages[dress.imageUrl] ? (
+                   <SvgImage 
+                     x="5" y="0" width="90" height="180" 
+                     href={{ uri: sketchImages[dress.imageUrl] }} 
+                     preserveAspectRatio="xMidYMid meet"
+                   />
+                ) : (
+                  <>
+                    {/* Watercolor wash */}
+                    <Path
+                      d={GarmentPaths.dress}
+                      fill={getHex(dress.color)}
+                      opacity={getMaterialPattern(dress.material, getHex(dress.color), isDark).fillOpacity}
+                    />
+                    {/* Material pattern overlay */}
+                    {getMaterialPattern(dress.material, getHex(dress.color), isDark).patternId && (
+                      <Path
+                        d={GarmentPaths.dress}
+                        fill={`url(#${getMaterialPattern(dress.material, getHex(dress.color), isDark).patternId})`}
+                      />
+                    )}
+                    {/* Designer sketch line */}
+                    <Path
+                      d={GarmentPaths.dress}
+                      fill="none"
+                      stroke={lineColor}
+                      strokeWidth="1.2"
+                      strokeLinecap="round"
+                    />
+                  </>
                 )}
-                {/* Designer sketch line */}
-                <Path
-                  d={GarmentPaths.dress}
-                  fill="none"
-                  stroke={lineColor}
-                  strokeWidth="1.2"
-                  strokeLinecap="round"
-                />
               </G>
             ) : (
               <>
                 {/* TOP */}
                 {top && (
                   <G transform="translate(0, 25)">
-                    <Path
-                      d={getGarmentPath(top)}
-                      fill={getHex(top.color)}
-                      opacity={getMaterialPattern(top.material, getHex(top.color), isDark).fillOpacity}
-                    />
-                    {getMaterialPattern(top.material, getHex(top.color), isDark).patternId && (
-                      <Path
-                        d={getGarmentPath(top)}
-                        fill={`url(#${getMaterialPattern(top.material, getHex(top.color), isDark).patternId})`}
-                      />
+                    {top.imageUrl && sketchImages[top.imageUrl] ? (
+                       <SvgImage 
+                         x="10" y="0" width="80" height="80" 
+                         href={{ uri: sketchImages[top.imageUrl] }} 
+                         preserveAspectRatio="xMidYMid meet"
+                       />
+                    ) : (
+                      <>
+                        <Path
+                          d={getGarmentPath(top)}
+                          fill={getHex(top.color)}
+                          opacity={getMaterialPattern(top.material, getHex(top.color), isDark).fillOpacity}
+                        />
+                        {getMaterialPattern(top.material, getHex(top.color), isDark).patternId && (
+                          <Path
+                            d={getGarmentPath(top)}
+                            fill={`url(#${getMaterialPattern(top.material, getHex(top.color), isDark).patternId})`}
+                          />
+                        )}
+                        <Path
+                          d={getGarmentPath(top)}
+                          fill="none"
+                          stroke={lineColor}
+                          strokeWidth="1.2"
+                          strokeLinecap="round"
+                        />
+                      </>
                     )}
-                    <Path
-                      d={getGarmentPath(top)}
-                      fill="none"
-                      stroke={lineColor}
-                      strokeWidth="1.2"
-                      strokeLinecap="round"
-                    />
                   </G>
                 )}
 
                 {/* OUTERWEAR (Layered on top) */}
                 {outerwear && (
                   <G transform="translate(0, 22)">
-                    <Path
-                      d={getGarmentPath(outerwear)}
-                      fill={getHex(outerwear.color)}
-                      opacity={getMaterialPattern(outerwear.material, getHex(outerwear.color), isDark).fillOpacity * 0.9}
-                    />
-                    {getMaterialPattern(outerwear.material, getHex(outerwear.color), isDark).patternId && (
-                      <Path
-                        d={getGarmentPath(outerwear)}
-                        fill={`url(#${getMaterialPattern(outerwear.material, getHex(outerwear.color), isDark).patternId})`}
-                      />
+                    {outerwear.imageUrl && sketchImages[outerwear.imageUrl] ? (
+                       <SvgImage 
+                         x="5" y="-5" width="90" height="100" 
+                         href={{ uri: sketchImages[outerwear.imageUrl] }} 
+                         preserveAspectRatio="xMidYMid meet"
+                       />
+                    ) : (
+                      <>
+                        <Path
+                          d={getGarmentPath(outerwear)}
+                          fill={getHex(outerwear.color)}
+                          opacity={getMaterialPattern(outerwear.material, getHex(outerwear.color), isDark).fillOpacity * 0.9}
+                        />
+                        {getMaterialPattern(outerwear.material, getHex(outerwear.color), isDark).patternId && (
+                          <Path
+                            d={getGarmentPath(outerwear)}
+                            fill={`url(#${getMaterialPattern(outerwear.material, getHex(outerwear.color), isDark).patternId})`}
+                          />
+                        )}
+                        <Path
+                          d={getGarmentPath(outerwear)}
+                          fill="none"
+                          stroke={lineColor}
+                          strokeWidth="1.4"
+                          strokeLinecap="round"
+                        />
+                      </>
                     )}
-                    <Path
-                      d={getGarmentPath(outerwear)}
-                      fill="none"
-                      stroke={lineColor}
-                      strokeWidth="1.4"
-                      strokeLinecap="round"
-                    />
                   </G>
                 )}
 
                 {/* BOTTOMS */}
                 {bottom && (
                   <G transform="translate(0, 120)">
-                    <Path
-                      d={getGarmentPath(bottom)}
-                      fill={getHex(bottom.color)}
-                      opacity={getMaterialPattern(bottom.material, getHex(bottom.color), isDark).fillOpacity}
-                    />
-                    {getMaterialPattern(bottom.material, getHex(bottom.color), isDark).patternId && (
-                      <Path
-                        d={getGarmentPath(bottom)}
-                        fill={`url(#${getMaterialPattern(bottom.material, getHex(bottom.color), isDark).patternId})`}
-                      />
+                    {bottom.imageUrl && sketchImages[bottom.imageUrl] ? (
+                       <SvgImage 
+                         x="15" y="-10" width="70" height="130" 
+                         href={{ uri: sketchImages[bottom.imageUrl] }} 
+                         preserveAspectRatio="xMidYMid meet"
+                       />
+                    ) : (
+                      <>
+                        <Path
+                          d={getGarmentPath(bottom)}
+                          fill={getHex(bottom.color)}
+                          opacity={getMaterialPattern(bottom.material, getHex(bottom.color), isDark).fillOpacity}
+                        />
+                        {getMaterialPattern(bottom.material, getHex(bottom.color), isDark).patternId && (
+                          <Path
+                            d={getGarmentPath(bottom)}
+                            fill={`url(#${getMaterialPattern(bottom.material, getHex(bottom.color), isDark).patternId})`}
+                          />
+                        )}
+                        <Path
+                          d={getGarmentPath(bottom)}
+                          fill="none"
+                          stroke={lineColor}
+                          strokeWidth="1.2"
+                          strokeLinecap="round"
+                        />
+                      </>
                     )}
-                    <Path
-                      d={getGarmentPath(bottom)}
-                      fill="none"
-                      stroke={lineColor}
-                      strokeWidth="1.2"
-                      strokeLinecap="round"
-                    />
                   </G>
                 )}
               </>
@@ -301,18 +380,28 @@ export const PremiumAvatar: React.FC<PremiumAvatarProps> = ({ gender, pieces }) 
             {/* SHOES */}
             {shoes && (
               <G transform="translate(0, 355)">
-                <Path
-                  d={getGarmentPath(shoes)}
-                  fill={getHex(shoes.color)}
-                  opacity={0.5}
-                />
-                <Path
-                  d={getGarmentPath(shoes)}
-                  fill="none"
-                  stroke={lineColor}
-                  strokeWidth="1.1"
-                  strokeLinecap="round"
-                />
+                {shoes.imageUrl && sketchImages[shoes.imageUrl] ? (
+                   <SvgImage 
+                     x="20" y="-15" width="60" height="40" 
+                     href={{ uri: sketchImages[shoes.imageUrl] }} 
+                     preserveAspectRatio="xMidYMid meet"
+                   />
+                ) : (
+                  <>
+                    <Path
+                      d={getGarmentPath(shoes)}
+                      fill={getHex(shoes.color)}
+                      opacity={0.5}
+                    />
+                    <Path
+                      d={getGarmentPath(shoes)}
+                      fill="none"
+                      stroke={lineColor}
+                      strokeWidth="1.1"
+                      strokeLinecap="round"
+                    />
+                  </>
+                )}
               </G>
             )}
           </Svg>

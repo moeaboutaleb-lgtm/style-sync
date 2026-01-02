@@ -1647,6 +1647,93 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Generate sketch style image using OpenCV
+  app.post("/api/sketch-image", isAuthenticated, async (req: any, res) => {
+    try {
+      console.log("Received sketch generation request");
+      // Reuse removeBackgroundSchema as it just expects { image: string }
+      // We allow image to be a URL or base64
+      const { image } = req.body; 
+      
+      if (!image) return res.status(400).json({ error: "Image required" });
+
+      let base64Data = '';
+      if (image.startsWith('http')) {
+        console.log("Fetching image from URL for sketch...");
+        const response = await fetch(image);
+        if (!response.ok) throw new Error(`Failed to fetch image: ${response.statusText}`);
+        const arrayBuffer = await response.arrayBuffer();
+        base64Data = Buffer.from(arrayBuffer).toString('base64');
+      } else {
+        // Extract base64 data
+        base64Data = image.replace(/^data:image\/\w+;base64,/, '');
+      }
+      
+      const { spawn } = await import('child_process');
+      const { cwd } = await import('process');
+      const { join } = await import('path');
+      const { access } = await import('fs/promises');
+      
+      const currentDir = cwd();
+      const scriptPath = join(currentDir, 'server', 'fashion_sketch.py');
+      
+      // Use venv Python if available, otherwise fallback to system python3
+      const venvPython = join(currentDir, '.venv', 'bin', 'python3');
+      const pythonPath = (await access(venvPython).then(() => venvPython).catch(() => 'python3'));
+      
+      console.log(`Spawning sketch generator: ${pythonPath} ${scriptPath}`);
+      
+      const python = spawn(pythonPath, [scriptPath], {
+        timeout: 45000,
+        cwd: currentDir,
+      });
+      
+      let outputData = '';
+      let errorData = '';
+      
+      python.stdout.on('data', (data) => {
+        outputData += data.toString();
+      });
+      
+      python.stderr.on('data', (data) => {
+        errorData += data.toString();
+      });
+      
+      const processPromise = new Promise<void>((resolve, reject) => {
+        python.on('close', (code) => {
+          if (code !== 0) {
+            console.error("Sketch generation failed (stderr):", errorData);
+            reject(new Error(`Sketch generation failed (exit code ${code})`));
+          } else {
+            resolve();
+          }
+        });
+        
+        python.on('error', (err) => reject(err));
+      });
+      
+      python.stdin.write(base64Data);
+      python.stdin.end();
+      
+      await processPromise;
+      
+      if (!outputData.trim()) {
+        throw new Error("No output from sketch generator");
+      }
+      
+      const processedImage = `data:image/png;base64,${outputData.trim()}`;
+      res.json({ image: processedImage });
+      
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        const validationError = fromZodError(error);
+        return res.status(422).json({ error: validationError.message });
+      }
+      console.error("Error generating sketch:", error);
+      res.status(500).json({ error: "Failed to generate sketch" });
+    }
+  });
+
   // Analyze clothing image with AI
   app.post("/api/analyze-clothing", isAuthenticated, async (req: any, res) => {
     try {
