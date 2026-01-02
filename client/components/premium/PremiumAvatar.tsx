@@ -22,8 +22,8 @@ interface PremiumAvatarProps {
 
 const CATEGORY_ICONS: Record<string, any> = {
   Tops: 'tshirt-crew-outline',
-  Bottoms: 'trousers',
-  Shoes: 'shoe-formal',
+  Bottoms: 'pants',
+  Shoes: 'shoe-sneaker',
   Outerwear: 'jacket',
   Accessories: 'glasses',
   Dresses: 'dress-woman',
@@ -64,76 +64,83 @@ export const PremiumAvatar: React.FC<PremiumAvatarProps> = ({ gender, pieces }) 
   const top = pieces.find(p => p.category === 'Tops');
   const bottom = pieces.find(p => p.category === 'Bottoms');
   const shoes = pieces.find(p => p.category === 'Shoes');
+  const dress = pieces.find(p => p.category === 'Dresses');
   const accs = pieces.filter(p => p.category === 'Accessories');
 
   return (
     <View style={styles.container}>
       <LinearGradient
-        colors={isDark ? ['rgba(255,255,255,0.05)', 'rgba(255,255,255,0.01)'] : ['rgba(0,0,0,0.03)', 'rgba(0,0,0,0.01)']}
+        colors={isDark ? ['rgba(255,255,255,0.05)', 'rgba(255,255,255,0.01)'] : ['rgba(0,0,0,0.02)', 'rgba(0,0,0,0.005)']}
         style={styles.canvas}
       >
+        {/* Editorial Frame Decoration */}
+        <View style={[styles.cornerTL, { borderColor: fullTheme.colors.border }]} />
+        <View style={[styles.cornerBR, { borderColor: fullTheme.colors.border }]} />
+
         <View style={styles.verticalStack}>
-          {/* Head & Accessories */}
+          {/* Head Area */}
           <View style={styles.headArea}>
-            {accs.length > 0 ? (
-              accs.map((a, i) => (
-                <View key={i} style={styles.accContainer}>
-                  <MaterialCommunityIcons 
-                    name={CATEGORY_ICONS.Accessories} 
-                    size={28} 
-                    color={getHex(a.color)} 
-                  />
-                </View>
-              ))
-            ) : (
-              <View style={[styles.headPlaceholder, { borderColor: fullTheme.colors.border }]} />
-            )}
+            <View style={[styles.headCircle, { borderColor: fullTheme.colors.border }]} />
+            {accs.map((a, i) => (
+              <View key={i} style={[styles.accOverlay, { top: 15 }]}>
+                <MaterialCommunityIcons name="glasses" size={20} color={getHex(a.color)} />
+              </View>
+            ))}
           </View>
 
-          {/* Torso: Outerwear Overlaying Top */}
+          {/* Torso Area (Dresses OR Tops/Outerwear) */}
           <View style={styles.torsoArea}>
-            <View style={styles.layerContainer}>
-              {top && (
-                <View style={[styles.silhouette, { zIndex: 1 }]}>
-                  <MaterialCommunityIcons 
-                    name={CATEGORY_ICONS.Tops} 
-                    size={110} 
-                    color={getHex(top.color)} 
-                  />
-                </View>
-              )}
-              {outerwear && (
-                <View style={[styles.silhouette, { position: 'absolute', zIndex: 2, opacity: 0.85 }]}>
-                  <MaterialCommunityIcons 
-                    name={CATEGORY_ICONS.Outerwear} 
-                    size={125} 
-                    color={getHex(outerwear.color)} 
-                  />
-                </View>
-              )}
-            </View>
-          </View>
-
-          {/* Legs: Bottoms */}
-          <View style={styles.legsArea}>
-            {bottom && (
+            {dress ? (
               <View style={styles.silhouette}>
-                <MaterialCommunityIcons 
-                  name={CATEGORY_ICONS.Bottoms} 
-                  size={120} 
-                  color={getHex(bottom.color)} 
-                />
+                <MaterialCommunityIcons name="dress-woman" size={160} color={getHex(dress.color)} />
+              </View>
+            ) : (
+              <View style={styles.layerContainer}>
+                {top && (
+                  <View style={[styles.silhouette, { zIndex: 1 }]}>
+                    <MaterialCommunityIcons 
+                      name="tshirt-crew" 
+                      size={110} 
+                      color={getHex(top.color)} 
+                    />
+                  </View>
+                )}
+                {outerwear && (
+                  <View style={[styles.silhouette, { position: 'absolute', zIndex: 2, top: -5 }]}>
+                    <MaterialCommunityIcons 
+                      name="jacket" 
+                      size={120} 
+                      color={getHex(outerwear.color)} 
+                      style={{ opacity: 0.9 }}
+                    />
+                  </View>
+                )}
               </View>
             )}
           </View>
 
-          {/* Feet: Shoes */}
+          {/* Legs Area */}
+          {!dress && (
+            <View style={styles.legsArea}>
+              {bottom && (
+                <View style={styles.silhouette}>
+                  <MaterialCommunityIcons 
+                    name="pants" 
+                    size={130} 
+                    color={getHex(bottom.color)} 
+                  />
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* Feet Area */}
           <View style={styles.feetArea}>
             {shoes && (
               <View style={styles.silhouette}>
                 <MaterialCommunityIcons 
-                  name={CATEGORY_ICONS.Shoes} 
-                  size={44} 
+                  name="shoe-sneaker" 
+                  size={40} 
                   color={getHex(shoes.color)} 
                 />
               </View>
@@ -165,69 +172,94 @@ const styles = StyleSheet.create({
   },
   canvas: {
     width: width * 0.85,
-    height: 520,
-    borderRadius: 8,
+    height: 540,
+    borderRadius: 2, // Sharper corners for premium feel
     borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.05)',
+    borderColor: 'rgba(0,0,0,0.03)',
     padding: SPACING.l,
     justifyContent: 'space-between',
     alignItems: 'center',
+    position: 'relative',
+  },
+  cornerTL: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    width: 20,
+    height: 20,
+    borderLeftWidth: 1,
+    borderTopWidth: 1,
+    opacity: 0.3,
+  },
+  cornerBR: {
+    position: 'absolute',
+    bottom: 10,
+    right: 10,
+    width: 20,
+    height: 20,
+    borderRightWidth: 1,
+    borderBottomWidth: 1,
+    opacity: 0.3,
   },
   verticalStack: {
     flex: 1,
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: -10, // Slight overlap for organic feel
+    marginTop: 20,
   },
   headArea: {
-    height: 60,
+    height: 50,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 10,
+    zIndex: 10,
   },
-  headPlaceholder: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+  headCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     borderWidth: 1,
-    borderStyle: 'dashed',
-    opacity: 0.3,
+    opacity: 0.15,
   },
-  accContainer: {
-    padding: 4,
+  accOverlay: {
+    position: 'absolute',
+    zIndex: 11,
   },
   torsoArea: {
-    height: 130,
+    height: 140,
     width: '100%',
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 5,
   },
   layerContainer: {
     position: 'relative',
-    width: 130,
-    height: 130,
+    width: 140,
+    height: 140,
     justifyContent: 'center',
     alignItems: 'center',
   },
   legsArea: {
-    height: 130,
+    height: 140,
     width: '100%',
     justifyContent: 'center',
     alignItems: 'center',
+    marginTop: -25, // Overlap with torso for natural look
+    zIndex: 4,
   },
   feetArea: {
-    height: 60,
+    height: 50,
     width: '100%',
     justifyContent: 'center',
     alignItems: 'center',
+    marginTop: -10,
+    zIndex: 3,
   },
   silhouette: {
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 5,
   },
   infoGrid: {
     width: '100%',
@@ -241,7 +273,8 @@ const styles = StyleSheet.create({
   infoLabel: {
     fontSize: 9,
     fontFamily: TYPOGRAPHY.sans,
-    letterSpacing: 1,
+    letterSpacing: 1.5,
+    fontWeight: '600',
     marginBottom: 4,
   },
   infoValue: {
