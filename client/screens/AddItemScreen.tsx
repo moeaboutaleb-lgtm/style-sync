@@ -62,6 +62,7 @@ export default function AddItemScreen() {
 
   const [materials, setMaterials] = useState<string[]>([]);
   const [currentMaterial, setCurrentMaterial] = useState("");
+  const [aiTags, setAiTags] = useState<string[]>([]);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isRemovingBackground, setIsRemovingBackground] = useState(false);
@@ -165,6 +166,11 @@ export default function AddItemScreen() {
         setMaterials(analysis.materials.split(',').map((m: string) => m.trim()).filter(Boolean));
       }
 
+      // Extract AI-generated tags
+      if (analysis.tags && Array.isArray(analysis.tags)) {
+        setAiTags(analysis.tags);
+      }
+
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
       Alert.alert("Analysis Failed", "Could not analyze the image.");
@@ -204,7 +210,7 @@ export default function AddItemScreen() {
     const finalMaterials = [...materials];
     if (currentMaterial.trim()) finalMaterials.push(currentMaterial.trim());
 
-    const tags = [brand, notes].filter(Boolean);
+    const tags = [...(aiTags || []), brand, notes].filter(Boolean);
 
     addItemMutation.mutate({
       name,
@@ -378,6 +384,33 @@ export default function AddItemScreen() {
               ))}
             </View>
           </View>
+
+          {/* AI-Generated Style Tags */}
+          {aiTags.length > 0 && (
+            <View style={[styles.section]}>
+              <Text style={[styles.label, { color: theme.colors.textSecondary, marginBottom: 8 }]}>
+                STYLE ATTRIBUTES (AI-DETECTED)
+              </Text>
+              <View style={styles.tagsRow}>
+                {aiTags.map((tag, idx) => (
+                  <View 
+                    key={idx} 
+                    style={[
+                      styles.tagChip, 
+                      { 
+                        backgroundColor: theme.colors.primary + '20', 
+                        borderColor: theme.colors.primary 
+                      }
+                    ]}
+                  >
+                    <Text style={[styles.tagText, { color: theme.colors.primary }]}>
+                      {tag}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
 
           <View style={[styles.inputGroup, { borderBottomColor: theme.colors.border }]}>
             <Text style={[styles.label, { color: theme.colors.textSecondary }]}>BRAND (OPTIONAL)</Text>
