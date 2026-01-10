@@ -812,17 +812,18 @@ async function verifyWithTogetherAI(
   category: string,
   startTime: number
 ): Promise<boolean> {
-  let prompt = `Verify this ${category} with strict accuracy.
+  let prompt = `Verify if this ${category} matches the color specification.
 
 Product: "${productTitle}"
-Must be: ${desiredColor}${desiredMaterial ? ` in ${desiredMaterial}` : ''}
+Required: ${desiredColor}${desiredMaterial ? ` in ${desiredMaterial}` : ''}
 
-VERIFICATION:
-- Color: Does this ${category} match the color specification "${desiredColor}"? Verify the exact description - if it includes accents or secondary colors, verify those as well. The item must match the full color specification.
-${desiredMaterial ? `- Material: Does this ${category} appear to be ${desiredMaterial}? Check visual texture and product title. If title mentions different material, reject.` : ''}
+COLOR CHECK:
+Does this ${category} match "${desiredColor}"?
+- If the description mentions accents (e.g., "Blue with Neon accent"), the PRIMARY color should be correct. Accents are extra details, not dealbreakers.
+- Focus on whether the main/dominant color matches the specification.
+${desiredMaterial ? `\nMATERIAL CHECK:\nDoes this ${category} appear to be ${desiredMaterial}? Check texture and title. If title clearly states different material, answer no.` : ''}
 
-Be reasonable - confirm if the item matches the color specification (including accents if mentioned).
-Answer: yes (matches) or no (mismatch)`;
+Answer: yes (matches) or no (doesn't match)`;
   
   try {
     const response = await fetch("https://api.together.xyz/v1/chat/completions", {
