@@ -55,6 +55,15 @@ export const insertClothingItemSchema = createInsertSchema(clothingItems).omit({
 export type InsertClothingItem = z.infer<typeof insertClothingItemSchema>;
 export type ClothingItem = typeof clothingItems.$inferSelect;
 
+// Interface for AI clothing analysis response
+export interface ClothingAnalysis {
+  name: string;
+  category: string | null;
+  color: string | null;
+  materials: string[];
+  tags: string[];  // Style attributes: texture, fit, vibe, pattern details, features
+}
+
 export const userPreferences = pgTable("user_preferences", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),

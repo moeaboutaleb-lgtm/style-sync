@@ -291,7 +291,7 @@ async function fetchImageAsBase64(imageUrl: string): Promise<{ base64: string; m
 // This contains the core logic used by both /api/outfits/generate and /api/outfits/refresh
 async function generateOutfitForStyle(
   userId: string,
-  selectedItems: Array<{ id: string; name: string; category: string; source: string; isSelected: boolean; color?: string | null; materials?: string[] }>,
+  selectedItems: Array<{ id: string; name: string; category: string; source: string; isSelected: boolean; color?: string | null; materials?: string[]; tags?: string[] }>,
   style: string,
   gender: "male" | "female",
   desiredLayerCount?: number | null,
@@ -402,7 +402,8 @@ async function generateOutfitForStyle(
       .map(i => {
         const colorInfo = i.color ? `COLOR: ${i.color.toUpperCase()}` : 'COLOR: unspecified';
         const materials = i.materials && i.materials.length > 0 ? `MATERIALS: ${i.materials.join(', ')}` : '';
-        return `- ${i.name.substring(0, 100)} [${i.category}] (${colorInfo}${materials ? ', ' + materials : ''})`;
+        const tags = i.tags && i.tags.length > 0 ? `STYLE: ${i.tags.join(', ')}` : '';
+        return `- ${i.name.substring(0, 100)} [${i.category}] (${colorInfo}${materials ? ', ' + materials : ''}${tags ? ', ' + tags : ''})`;
       })
       .slice(0, 10)
       .join("\n");
@@ -928,7 +929,7 @@ async function searchProductWithRetry(
 // Helper function to generate outfit for a single style (used in multi-style mode)
 // This contains the EXACT logic from the desktop version
 async function generateStyleOutfit(
-  selectedItems: Array<{ id: string; name: string; category: string; source: string; isSelected: boolean; color?: string | null; materials?: string[] }>,
+  selectedItems: Array<{ id: string; name: string; category: string; source: string; isSelected: boolean; color?: string | null; materials?: string[]; tags?: string[] }>,
   style: string,
   gender: "male" | "female",
   missingCategories: string[],
@@ -938,7 +939,8 @@ async function generateStyleOutfit(
     .map(i => {
       const color = i.color ? ` in ${i.color}` : '';
       const materials = i.materials && i.materials.length > 0 ? ` (${i.materials.join(', ')})` : '';
-      return `${i.name.substring(0, 100)}${color}${materials} [${i.category}]`;
+      const tags = i.tags && i.tags.length > 0 ? ` [${i.tags.join(', ')}]` : '';
+      return `${i.name.substring(0, 100)}${color}${materials}${tags} [${i.category}]`;
     })
     .slice(0, 10)
     .join(", ");

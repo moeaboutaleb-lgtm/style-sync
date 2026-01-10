@@ -332,6 +332,7 @@ export interface ClothingAnalysis {
   category: string | null;  // Nullable - user must select if AI can't determine
   color: string | null;
   materials: string[];
+  tags: string[];  // Style attributes: texture, fit, vibe, pattern details, features
 }
 
 export async function analyzeClothingImage(imageBase64: string): Promise<ClothingAnalysis> {
@@ -397,7 +398,7 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
     throw new Error('Invalid image data: too short or empty');
   }
   
-  const prompt = `Analyze this clothing item in detail.
+  const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
 
 For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
 
@@ -405,14 +406,25 @@ For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerw
 - If the item doesn't clearly fit any of these categories, return null
 - Use the exact spelling and capitalization from the list above
 
+For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
+- Surface texture and fabric feel (e.g., chunky knit, smooth leather, ribbed, distressed)
+- How it fits the body - silhouette, cut, length (e.g., oversized, cropped, tapered, high-waisted)
+- Overall style and vibe (e.g., casual, formal, sporty, streetwear, minimalist, vintage)
+- Pattern type and details if applicable (e.g., vertical stripes, bold print, solid color)
+- Notable design features (e.g., button-down, hooded, raw hem, pockets)
+- Appropriate occasions or styling context
+
+Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
+
 Required fields:
 - name: Very detailed description with color, style, pattern, material type, and key features
 - category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
 - color: Primary dominant color or null
-- materials: Array of materials
+- materials: Array of materials observed or inferred from the image
+- tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
 
 Return ONLY valid JSON in this exact format:
-{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"]}`;
+{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}`;
 
   try {
     // Try with byte array format (Uint8Array converted to regular array)
@@ -482,7 +494,8 @@ Return ONLY valid JSON in this exact format:
       name: parsed.name || "Unknown Item",
       category: validateCategory(parsed.category),
       color: parsed.color || null,
-      materials: Array.isArray(parsed.materials) ? parsed.materials : []
+      materials: Array.isArray(parsed.materials) ? parsed.materials : [],
+      tags: Array.isArray(parsed.tags) ? parsed.tags : []
     };
     
     console.log('Cloudflare analysis result:', { name: analysis.name, category: analysis.category });
@@ -502,7 +515,7 @@ async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Pr
   fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:390',message:'Together AI analysis entry',data:{imageBase64Length:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),hasTogetherKey:!!TOGETHER_API_KEY,startTime},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
   // #endregion
   try {
-    const prompt = `Analyze this clothing item in detail.
+    const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
 
 For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
 
@@ -510,14 +523,25 @@ For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerw
 - If the item doesn't clearly fit any of these categories, return null
 - Use the exact spelling and capitalization from the list above
 
+For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
+- Surface texture and fabric feel (e.g., chunky knit, smooth leather, ribbed, distressed)
+- How it fits the body - silhouette, cut, length (e.g., oversized, cropped, tapered, high-waisted)
+- Overall style and vibe (e.g., casual, formal, sporty, streetwear, minimalist, vintage)
+- Pattern type and details if applicable (e.g., vertical stripes, bold print, solid color)
+- Notable design features (e.g., button-down, hooded, raw hem, pockets)
+- Appropriate occasions or styling context
+
+Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
+
 Required fields:
 - name: Very detailed description with color, style, pattern, material type, and key features
 - category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
 - color: Primary dominant color or null
-- materials: Array of materials
+- materials: Array of materials observed or inferred from the image
+- tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
 
 Return ONLY valid JSON:
-{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"]}`;
+{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}`;
 
     const response = await fetch("https://api.together.xyz/v1/chat/completions", {
       method: "POST",
@@ -573,7 +597,8 @@ Return ONLY valid JSON:
       name: parsed.name || "Unknown Item",
       category: validateCategory(parsed.category),
       color: parsed.color || null,
-      materials: Array.isArray(parsed.materials) ? parsed.materials : []
+      materials: Array.isArray(parsed.materials) ? parsed.materials : [],
+      tags: Array.isArray(parsed.tags) ? parsed.tags : []
     };
     
     console.log('Together AI analysis result:', { name: analysis.name, category: analysis.category });
@@ -597,7 +622,7 @@ async function analyzeWithOpenAI(imageBase64: string, startTime: number): Promis
       messages: [
         { 
           role: "system", 
-          content: `You are a fashion expert that analyzes clothing images with great detail.
+          content: `You are a fashion expert that analyzes clothing images in extreme detail for styling purposes.
 
 For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
 
@@ -605,8 +630,18 @@ For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerw
 - If the item doesn't clearly fit any of these categories, return null
 - Use the exact spelling and capitalization from the list above
 
+For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
+- Surface texture and fabric feel
+- How it fits the body - silhouette, cut, length
+- Overall style and vibe
+- Pattern type and details
+- Notable design features
+- Appropriate occasions or styling context
+
+Include 5-10 relevant descriptive attributes that would help a stylist create outfit combinations.
+
 Return ONLY valid JSON:
-{"name": "detailed descriptive name", "category": "Tops or Bottoms or Shoes or Outerwear or Accessories or Dresses or null", "color": "primary color or null", "materials": ["material1", "material2"]}` 
+{"name": "detailed descriptive name", "category": "Tops or Bottoms or Shoes or Outerwear or Accessories or Dresses or null", "color": "primary color or null", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}` 
         },
         {
           role: "user",
@@ -633,7 +668,8 @@ Return ONLY valid JSON:
       name: parsed.name || "Unknown Item",
       category: validateCategory(parsed.category),
       color: parsed.color || null,
-      materials: Array.isArray(parsed.materials) ? parsed.materials : []
+      materials: Array.isArray(parsed.materials) ? parsed.materials : [],
+      tags: Array.isArray(parsed.tags) ? parsed.tags : []
     };
     
     console.log('OpenAI analysis result:', { name: analysis.name, category: analysis.category });
