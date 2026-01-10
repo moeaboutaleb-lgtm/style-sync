@@ -812,18 +812,20 @@ async function verifyWithTogetherAI(
   category: string,
   startTime: number
 ): Promise<boolean> {
-  let prompt = `Verify if this ${category} matches the color specification.
+  let prompt = `You must answer with ONLY ONE WORD: either "yes" or "no". Nothing else.
 
-Product: "${productTitle}"
-Required: ${desiredColor}${desiredMaterial ? ` in ${desiredMaterial}` : ''}
+QUESTION: Does this ${category} match the color "${desiredColor}"?
 
-COLOR CHECK:
-Does this ${category} match "${desiredColor}"?
-- If the description mentions accents (e.g., "Blue with Neon accent"), the PRIMARY color should be correct. Accents are extra details, not dealbreakers.
-- Focus on whether the main/dominant color matches the specification.
-${desiredMaterial ? `\nMATERIAL CHECK:\nDoes this ${category} appear to be ${desiredMaterial}? Check texture and title. If title clearly states different material, answer no.` : ''}
+Product title: "${productTitle}"
+${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
 
-Answer ONLY with: yes OR no`;
+RULES:
+- If the PRIMARY/DOMINANT color matches "${desiredColor}", answer: yes
+- If color description includes accents (e.g., "Blue with Neon accent"), the main color must match
+- Accents are bonus details, not requirements
+${desiredMaterial ? `- If material appears to be ${desiredMaterial}, answer: yes. If clearly different material in title, answer: no` : ''}
+
+CRITICAL: Reply with ONLY the word "yes" or ONLY the word "no". Do not explain. Do not add punctuation.`;
   
   try {
     const response = await fetch("https://api.together.xyz/v1/chat/completions", {
@@ -841,8 +843,8 @@ Answer ONLY with: yes OR no`;
             { type: "image_url", image_url: { url: imageUrl } }
           ]
         }],
-        max_tokens: 20,
-        temperature: 0.2
+        max_tokens: 5,
+        temperature: 0.1
       })
     });
     
@@ -862,9 +864,18 @@ Answer ONLY with: yes OR no`;
     const tokensUsed = result.usage?.total_tokens || 0;
     const answer = rawAnswer.toLowerCase().trim();
     
-    // More strict matching: check if response STARTS with "yes"
-    const isMatch = answer.startsWith("yes");
+    // Check if response contains "yes" or "no"
+    const containsYes = answer.includes("yes");
+    const containsNo = answer.includes("no");
     
+    // If both or neither, log warning and default to no match
+    if ((containsYes && containsNo) || (!containsYes && !containsNo)) {
+      console.log(`         ⚠️ Ambiguous response - defaulting to NO MATCH`);
+      await trackMetric("together", "color_verification", true, responseTime, tokensUsed);
+      return false;
+    }
+    
+    const isMatch = containsYes;
     console.log(`         🎯 Parsed as: ${isMatch ? 'YES (MATCH)' : 'NO (REJECT)'}`);
     
     await trackMetric("together", "color_verification", true, responseTime, tokensUsed);
