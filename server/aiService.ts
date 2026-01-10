@@ -400,7 +400,10 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
   
   const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
 
-For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
+For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
+  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
+  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
+  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
 
 For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
 - If the item doesn't clearly fit any of these categories, return null
@@ -417,10 +420,11 @@ For TAGS: Describe the item's styling attributes using natural fashion language.
 Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
 
 Required fields:
-- name: Very detailed description with color, style, pattern, material type, and key features
+- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
+  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
 - category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
 - color: Primary dominant color or null
-- materials: Array of materials observed or inferred from the image
+- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
 - tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
 
 Return ONLY valid JSON in this exact format:
@@ -517,7 +521,10 @@ async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Pr
   try {
     const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
 
-For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
+For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
+  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
+  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
+  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
 
 For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
 - If the item doesn't clearly fit any of these categories, return null
@@ -534,10 +541,11 @@ For TAGS: Describe the item's styling attributes using natural fashion language.
 Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
 
 Required fields:
-- name: Very detailed description with color, style, pattern, material type, and key features
+- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
+  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
 - category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
 - color: Primary dominant color or null
-- materials: Array of materials observed or inferred from the image
+- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
 - tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
 
 Return ONLY valid JSON:
@@ -624,7 +632,10 @@ async function analyzeWithOpenAI(imageBase64: string, startTime: number): Promis
           role: "system", 
           content: `You are a fashion expert that analyzes clothing images in extreme detail for styling purposes.
 
-For the NAME: Be VERY specific and descriptive - include color, style, pattern, and distinctive features (e.g., "Navy Blue Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole").
+For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
+  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
+  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
+  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
 
 For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
 - If the item doesn't clearly fit any of these categories, return null
@@ -639,6 +650,12 @@ For TAGS: Describe the item's styling attributes using natural fashion language.
 - Appropriate occasions or styling context
 
 Include 5-10 relevant descriptive attributes that would help a stylist create outfit combinations.
+
+Required fields:
+- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
+  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
+- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
+- tags: Array of descriptive style attributes
 
 Return ONLY valid JSON:
 {"name": "detailed descriptive name", "category": "Tops or Bottoms or Shoes or Outerwear or Accessories or Dresses or null", "color": "primary color or null", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}` 
