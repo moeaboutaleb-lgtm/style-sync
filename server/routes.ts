@@ -4,7 +4,7 @@ import { storage } from "./storage";
 import { insertClothingItemSchema, insertSavedOutfitSchema, aiMetrics } from "@shared/schema";
 import { setupAuth, isAuthenticated } from "./supabaseAuth";
 import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
+import { Mistral } from "@mistralai/mistralai";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { fromZodError } from "zod-validation-error";
@@ -24,17 +24,16 @@ if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS
   console.error("Warning: OpenAI integration not configured. Outfit generation will not work.");
 }
 
-// Initialize Claude for outfit generation (primary)
-let anthropic: Anthropic | null = null;
-const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-// Claude 4 Sonnet (released May 2025) - Claude 3.5 is deprecated
-const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-4-20250514";
+// Initialize Mistral AI for outfit generation (primary)
+let mistral: Mistral | null = null;
+const MISTRAL_API_KEY = process.env.MISTRAL_API_KEY;
+const MISTRAL_MODEL = process.env.MISTRAL_MODEL || "mistral-large-latest";
 
-if (ANTHROPIC_API_KEY) {
-  anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
-  console.log(`✅ Claude initialized for outfit generation (model: ${CLAUDE_MODEL})`);
+if (MISTRAL_API_KEY) {
+  mistral = new Mistral({ apiKey: MISTRAL_API_KEY });
+  console.log(`✅ Mistral AI initialized for outfit generation (model: ${MISTRAL_MODEL})`);
 } else {
-  console.warn("⚠️ Claude not configured, will use OpenAI for outfit generation");
+  console.warn("⚠️ Mistral AI not configured, will use OpenAI for outfit generation");
 }
 
 // Using Replit's AI Integrations service for text-based OpenAI access (outfit generation fallback)
@@ -542,49 +541,37 @@ Each piece MUST include:
     let content: string | null = null;
     let aiProvider: string = "Unknown"; // Track which AI generated the response
     
-    // Try Claude first (primary) - WITH VISION
-    if (anthropic) {
+    // Try Mistral AI first (primary)
+    if (mistral) {
       try {
-        console.log(`💎 Generating outfit with Claude Vision (${CLAUDE_MODEL}) for ${sanitizedStyle}...`);
-        console.log(`📸 Sending ${validImages.length} user item images to Claude`);
+        console.log(`🚀 Generating outfit with Mistral AI (${MISTRAL_MODEL}) for ${sanitizedStyle}...`);
         
-        // Build message content: text prompt + user item images
-        const messageContent: Array<any> = [
-          {
-            type: "text",
-            text: prompt
-          },
-          ...validImages
-        ];
-        
-        const message = await anthropic.messages.create({
-          model: CLAUDE_MODEL,
-          max_tokens: 3000, // Increased for more detailed responses
+        const chatResponse = await mistral.chat.complete({
+          model: MISTRAL_MODEL,
+          messages: [{
+            role: "user",
+            content: prompt
+          }],
           temperature: 0.85,
-          messages: [{ role: "user", content: messageContent }]
+          maxTokens: 3000,
+          responseFormat: { type: "json_object" }
         });
 
-        const claudeContent = message.content[0];
-        if (claudeContent.type === "text") {
-          content = claudeContent.text;
-          aiProvider = "CLAUDE VISION"; // Track that Claude was used
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'routes.ts:vision-response',message:'Claude Vision raw response',data:{responseLength:content.length,imagesSent:validImages.length,first200chars:content.substring(0,200),last200chars:content.substring(Math.max(0,content.length-200))},timestamp:Date.now(),sessionId:'debug-session',hypothesisId:'vision-upgrade'})}).catch(()=>{});
-          // #endregion
-          console.log(`✅ Claude Vision generated outfit successfully (${message.usage.input_tokens} input tokens, ${message.usage.output_tokens} output tokens)`);
+        if (chatResponse.choices?.[0]?.message?.content) {
+          content = chatResponse.choices[0].message.content;
+          aiProvider = "MISTRAL AI";
+          console.log(`✅ Mistral AI generated outfit successfully`);
         }
       } catch (error: any) {
-        console.error(`❌ Claude failed:`, {
-          status: error.status,
+        console.error(`❌ Mistral AI failed:`, {
           message: error.message,
-          type: error.type,
           fullError: JSON.stringify(error, null, 2).substring(0, 500)
         });
         console.log("⚠️ Falling back to OpenAI...");
       }
     }
     
-    // Fallback to OpenAI if Claude not available or failed
+    // Fallback to OpenAI if Mistral not available or failed
     if (!content) {
       console.log(`🤖 Generating outfit with OpenAI for ${sanitizedStyle}...`);
       const completion = await openai.chat.completions.create({

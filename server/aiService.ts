@@ -324,7 +324,7 @@ async function generateOutfitsWithOpenAI(
 }
 
 // ============================================
-// 2. IMAGE ANALYSIS (Cloudflare → Together AI)
+// 2. IMAGE ANALYSIS (Together AI → Cloudflare)
 // ============================================
 
 export interface ClothingAnalysis {
@@ -337,7 +337,16 @@ export interface ClothingAnalysis {
 export async function analyzeClothingImage(imageBase64: string): Promise<ClothingAnalysis> {
   const startTime = Date.now();
   
-  // Try Cloudflare first
+  // Try Together AI first (better quality)
+  if (TOGETHER_API_KEY) {
+    try {
+      return await analyzeWithTogetherAI(imageBase64, startTime);
+    } catch (error: any) {
+      console.warn("Together AI analysis failed:", error.message);
+    }
+  }
+  
+  // Fallback to Cloudflare
   if (CF_ACCOUNT_ID && CF_API_TOKEN) {
     try {
       const result = await analyzeWithCloudflare(imageBase64, startTime);
@@ -346,15 +355,6 @@ export async function analyzeClothingImage(imageBase64: string): Promise<Clothin
       }
     } catch (error: any) {
       console.warn("Cloudflare analysis failed:", error.message);
-    }
-  }
-  
-  // Try Together AI
-  if (TOGETHER_API_KEY) {
-    try {
-      return await analyzeWithTogetherAI(imageBase64, startTime);
-    } catch (error: any) {
-      console.warn("Together AI analysis failed:", error.message);
     }
   }
   
@@ -653,8 +653,8 @@ Return ONLY valid JSON:
 // ============================================
 // 
 // Fallback chain for product verification:
-// 1. Cloudflare Workers AI (fast, cheap, byte array format required)
-// 2. Together AI (if Cloudflare fails or not configured)
+// 1. Together AI (better quality, primary)
+// 2. Cloudflare Workers AI (fast, cheap, byte array format required, fallback)
 // 3. Returns false (no further fallback in aiService.ts)
 //
 // Note: fashionProductSearch.ts calls verifyProduct() from this file
@@ -682,28 +682,7 @@ export async function verifyProduct(
   const startTime = Date.now();
   let result = false;
   
-  // Try Cloudflare first
-  if (CF_ACCOUNT_ID && CF_API_TOKEN) {
-    try {
-      console.log(`      🔍 [CLOUDFLARE] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
-      result = await verifyWithCloudflare(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
-      
-      // Cache the result
-      await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
-      
-      console.log(`      ${result ? '✅' : '❌'} [CLOUDFLARE] Result: ${result ? 'MATCH' : 'NO MATCH'}`);
-      return {
-        isMatch: result,
-        service: 'cloudflare',
-        color: desiredColor,
-        material: desiredMaterial
-      };
-    } catch (error: any) {
-      console.warn(`      ⚠️ [CLOUDFLARE] Verification failed: ${error.message}`);
-    }
-  }
-  
-  // Try Together AI
+  // Try Together AI first (better quality)
   if (TOGETHER_API_KEY) {
     try {
       console.log(`      🔍 [TOGETHER AI] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
@@ -721,6 +700,27 @@ export async function verifyProduct(
       };
     } catch (error: any) {
       console.warn(`      ⚠️ [TOGETHER AI] Verification failed: ${error.message}`);
+    }
+  }
+  
+  // Fallback to Cloudflare
+  if (CF_ACCOUNT_ID && CF_API_TOKEN) {
+    try {
+      console.log(`      🔍 [CLOUDFLARE] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
+      result = await verifyWithCloudflare(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
+      
+      // Cache the result
+      await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
+      
+      console.log(`      ${result ? '✅' : '❌'} [CLOUDFLARE] Result: ${result ? 'MATCH' : 'NO MATCH'}`);
+      return {
+        isMatch: result,
+        service: 'cloudflare',
+        color: desiredColor,
+        material: desiredMaterial
+      };
+    } catch (error: any) {
+      console.warn(`      ⚠️ [CLOUDFLARE] Verification failed: ${error.message}`);
     }
   }
   
