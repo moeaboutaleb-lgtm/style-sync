@@ -360,30 +360,7 @@ export async function analyzeClothingImage(imageBase64: string): Promise<Clothin
     }
   }
   
-  // 3. Try Together AI (FALLBACK 2)
-  if (TOGETHER_API_KEY) {
-    try {
-      console.log('Analyzing with Together AI...');
-      return await analyzeWithTogetherAI(imageBase64, startTime);
-    } catch (error: any) {
-      console.warn("Together AI analysis failed:", error.message);
-    }
-  }
-  
-  // 4. Fallback to Cloudflare
-  if (CF_ACCOUNT_ID && CF_API_TOKEN) {
-    try {
-      console.log('Analyzing with Cloudflare...');
-      const result = await analyzeWithCloudflare(imageBase64, startTime);
-      if (result.name && result.category && result.color) {
-        return result;
-      }
-    } catch (error: any) {
-      console.warn("Cloudflare analysis failed:", error.message);
-    }
-  }
-  
-  // 5. Final fallback: OpenAI
+  // 3. Final fallback: OpenAI
   if (openaiDirect) {
     console.log('Analyzing with OpenAI...');
     return await analyzeWithOpenAI(imageBase64, startTime);
@@ -1008,48 +985,6 @@ export async function verifyProduct(
     }
   }
   
-  // 3. Try Together AI (FALLBACK 2)
-  if (TOGETHER_API_KEY) {
-    try {
-      console.log(`      🔍 [TOGETHER AI] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
-      result = await verifyWithTogetherAI(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
-      
-      // Cache the result
-      await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
-      
-      console.log(`      ${result ? '✅' : '❌'} [TOGETHER AI] Result: ${result ? 'MATCH' : 'NO MATCH'}`);
-      return {
-        isMatch: result,
-        service: 'together-ai',
-        color: desiredColor,
-        material: desiredMaterial
-      };
-    } catch (error: any) {
-      console.warn(`      ⚠️ [TOGETHER AI] Verification failed: ${error.message}`);
-    }
-  }
-  
-  // 4. Try Cloudflare (LAST RESORT)
-  if (CF_ACCOUNT_ID && CF_API_TOKEN) {
-    try {
-      console.log(`      🔍 [CLOUDFLARE] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
-      result = await verifyWithCloudflare(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
-      
-      // Cache the result
-      await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
-      
-      console.log(`      ${result ? '✅' : '❌'} [CLOUDFLARE] Result: ${result ? 'MATCH' : 'NO MATCH'}`);
-      return {
-        isMatch: result,
-        service: 'cloudflare',
-        color: desiredColor,
-        material: desiredMaterial
-      };
-    } catch (error: any) {
-      console.warn(`      ⚠️ [CLOUDFLARE] Verification failed: ${error.message}`);
-    }
-  }
-  
   // Cache negative result to avoid retrying
   await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, false);
   
@@ -1063,6 +998,87 @@ export async function verifyProduct(
 }
 
 // ============================================
+// UNIFIED VERIFICATION PROMPT (Pixtral & Gemini)
+// ============================================
+
+const parseColorWithAccents = (colorString: string): { primary: string; accents: string[] } => {
+  const normalized = colorString.toLowerCase().trim();
+  const accents: string[] = [];
+  
+  // Extract accents using common patterns
+  const patterns = [
+    { regex: /\s+with\s+([^,]+?)(?:\s+accent)?/i, extract: (m: RegExpMatchArray) => m[1]?.trim().replace(/\s+accent\s*/gi, '') },
+    { regex: /\s+and\s+([^,]+)/i, extract: (m: RegExpMatchArray) => m[1]?.trim() },
+    { regex: /\s+\+\s+([^,]+)/i, extract: (m: RegExpMatchArray) => m[1]?.trim() },
+  ];
+  
+  for (const { regex, extract } of patterns) {
+    const match = normalized.match(regex);
+    if (match) {
+      const accent = extract(match);
+      if (accent && !accents.includes(accent)) {
+        accents.push(accent);
+      }
+    }
+  }
+  
+  // Handle comma-separated colors
+  if (normalized.includes(',')) {
+    const parts = normalized.split(',').map(p => p.trim());
+    if (parts.length > 1) {
+      accents.push(...parts.slice(1));
+    }
+  }
+  
+  // Determine primary color
+  let primary = normalized;
+  if (accents.length > 0) {
+    const firstMarker = normalized.match(/\s+(?:with|and|\+)/i);
+    if (firstMarker && firstMarker.index !== undefined) {
+      primary = normalized.substring(0, firstMarker.index).trim();
+    } else if (normalized.includes(',')) {
+      primary = normalized.split(',')[0].trim();
+    }
+  }
+  
+  return { primary, accents };
+};
+
+const createVerificationPrompt = (
+  category: string,
+  desiredColor: string,
+  desiredMaterial: string | undefined,
+  productTitle: string
+): string => {
+  const { primary, accents } = parseColorWithAccents(desiredColor);
+  const hasAccents = accents.length > 0;
+
+  return `Answer ONLY "yes" or "no".
+
+Does this ${category} match color "${desiredColor}"${desiredMaterial ? ` and material "${desiredMaterial}"` : ''}?
+
+Item: "${productTitle}"
+
+COLOR:
+${hasAccents ? `
+- PRIMARY "${primary}" must be DOMINANT (60%+)
+- ACCENT${accents.length > 1 ? 'S' : ''} ${accents.map(c => `"${c}"`).join(', ')} must be VISIBLE
+- Both must be present, or answer: no` : `
+- "${desiredColor}" must be PRIMARY/DOMINANT (60%+)
+- If only secondary/accent, answer: no`}
+
+${desiredMaterial ? `
+MATERIAL:
+- "${desiredMaterial}" must be VISIBLY present
+- Check texture/patterns/finish - must be observable
+- Must be PRIMARY (main surfaces), not accents/trim
+- Base on image only, not title
+- If unclear, answer: no` : ''}
+
+Answer:`;
+};
+
+// ============================================
 // NEW: Pixtral 12B Verification (Primary)
 // ============================================
 
@@ -1074,22 +1090,7 @@ async function verifyWithPixtral(
   category: string,
   startTime: number
 ): Promise<boolean> {
-  const prompt = `You must answer with ONLY ONE WORD: either "yes" or "no". Nothing else.
-
-QUESTION: Does this ${category} match the color "${desiredColor}"?
-
-Product title: "${productTitle}"
-${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
-
-RULES:
-- Answer "yes" ONLY if "${desiredColor}" is the PRIMARY/DOMINANT color (not just an accent or secondary color)
-- If the item is multi-colored and "${desiredColor}" is only an accent, trim, or secondary color, answer: no
-- Example: Navy shoe with white accents → answer "no" for white, answer "yes" for navy
-- If the description includes accents (e.g., "Blue with Neon accent"), verify both the primary color and the accent details
-- The item must match the full color description, not just part of it
-${desiredMaterial ? `- If material appears to be ${desiredMaterial}, answer: yes. If clearly different material in title, answer: no` : ''}
-
-CRITICAL: Reply with ONLY the word "yes" or ONLY the word "no". Do not explain. Do not add punctuation.`;
+  const prompt = createVerificationPrompt(category, desiredColor, desiredMaterial, productTitle);
 
   try {
     const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
@@ -1162,22 +1163,7 @@ async function verifyWithGemini(
   const imageData = await fetchImageAsBase64(imageUrl);
   if (!imageData) throw new Error("Failed to fetch image");
 
-  const prompt = `You must answer with ONLY ONE WORD: either "yes" or "no". Nothing else.
-
-QUESTION: Does this ${category} match the color "${desiredColor}"?
-
-Product title: "${productTitle}"
-${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
-
-RULES:
-- Answer "yes" ONLY if "${desiredColor}" is the PRIMARY/DOMINANT color (not just an accent or secondary color)
-- If the item is multi-colored and "${desiredColor}" is only an accent, trim, or secondary color, answer: no
-- Example: Navy shoe with white accents → answer "no" for white, answer "yes" for navy
-- If the description includes accents (e.g., "Blue with Neon accent"), verify both the primary color and the accent details
-- The item must match the full color description, not just part of it
-${desiredMaterial ? `- If material appears to be ${desiredMaterial}, answer: yes. If clearly different material in title, answer: no` : ''}
-
-CRITICAL: Reply with ONLY the word "yes" or ONLY the word "no". Do not explain. Do not add punctuation.`;
+  const prompt = createVerificationPrompt(category, desiredColor, desiredMaterial, productTitle);
 
   try {
     const response = await fetch(
