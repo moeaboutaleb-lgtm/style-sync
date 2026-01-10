@@ -823,7 +823,7 @@ Does this ${category} match "${desiredColor}"?
 - Focus on whether the main/dominant color matches the specification.
 ${desiredMaterial ? `\nMATERIAL CHECK:\nDoes this ${category} appear to be ${desiredMaterial}? Check texture and title. If title clearly states different material, answer no.` : ''}
 
-Answer: yes (matches) or no (doesn't match)`;
+Answer ONLY with: yes OR no`;
   
   try {
     const response = await fetch("https://api.together.xyz/v1/chat/completions", {
@@ -841,23 +841,38 @@ Answer: yes (matches) or no (doesn't match)`;
             { type: "image_url", image_url: { url: imageUrl } }
           ]
         }],
-        max_tokens: 10,
+        max_tokens: 20,
         temperature: 0.2
       })
     });
     
     const responseTime = Date.now() - startTime;
-    const result: any = await response.json();
-    const tokensUsed = result.usage?.total_tokens || 0;
     
-    const answer = (result.choices[0]?.message?.content || "").toLowerCase();
-    const isMatch = answer.includes("yes");
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Together AI API error: ${response.status} - ${errorText}`);
+    }
+    
+    const result: any = await response.json();
+    
+    // Debug: Log the raw response
+    const rawAnswer = result.choices?.[0]?.message?.content || "";
+    console.log(`         📝 Together AI raw response: "${rawAnswer}"`);
+    
+    const tokensUsed = result.usage?.total_tokens || 0;
+    const answer = rawAnswer.toLowerCase().trim();
+    
+    // More strict matching: check if response STARTS with "yes"
+    const isMatch = answer.startsWith("yes");
+    
+    console.log(`         🎯 Parsed as: ${isMatch ? 'YES (MATCH)' : 'NO (REJECT)'}`);
     
     await trackMetric("together", "color_verification", true, responseTime, tokensUsed);
     
     return isMatch;
   } catch (error: any) {
     const responseTime = Date.now() - startTime;
+    console.error(`         ❌ Together AI error: ${error.message}`);
     await trackMetric("together", "color_verification", false, responseTime, undefined, error.message);
     throw error;
   }
