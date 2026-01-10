@@ -751,17 +751,21 @@ async function verifyWithCloudflare(
   const buffer = Buffer.from(imageData.base64, 'base64');
   const imageArray = Array.from(buffer);
   
-  let prompt = `You are verifying a product match.
+  let prompt = `You are verifying a product match with strict accuracy.
 
 Product title: "${productTitle}"
 Required color: ${desiredColor}
 ${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
 
-Look at the image and title together. Verify:
-1. Is the dominant visible color ${desiredColor}?
-${desiredMaterial ? `2. Does the material match ${desiredMaterial}? Check both the visual texture in the image AND any material mentioned in the title. If the title explicitly states a different material, it's a mismatch.` : ''}
+VERIFICATION:
+1. COLOR: Does this ${category} match the color description "${desiredColor}"?
+   - Verify the exact color specification provided
+   - If the description includes accents or secondary colors (e.g., "Blue with Neon accent"), verify both the primary color and the accent details
+   - The item must match the full color description, not just part of it
+   - If the item's color doesn't match the specification, reject it
+${desiredMaterial ? `2. MATERIAL: Does this ${category} appear to be made of ${desiredMaterial}? Check the visual texture and product title. If the title mentions a different material, reject it.` : ''}
 
-This is a strict verification - only confirm if you're confident both match.
+This is strict verification - only confirm if the item matches the exact color specification.
 Answer: yes or no`;
   
   try {
@@ -808,16 +812,16 @@ async function verifyWithTogetherAI(
   category: string,
   startTime: number
 ): Promise<boolean> {
-  let prompt = `Verify this ${category} against requirements.
+  let prompt = `Verify this ${category} with strict accuracy.
 
 Product: "${productTitle}"
 Must be: ${desiredColor}${desiredMaterial ? ` in ${desiredMaterial}` : ''}
 
-Check the image:
-- Color: Is ${desiredColor} the main/dominant color?
-${desiredMaterial ? `- Material: Does the visual texture and product title indicate ${desiredMaterial}? If the title mentions a different material, reject.` : ''}
+VERIFICATION:
+- Color: Does this ${category} match the color specification "${desiredColor}"? Verify the exact description - if it includes accents or secondary colors, verify those as well. The item must match the full color specification.
+${desiredMaterial ? `- Material: Does this ${category} appear to be ${desiredMaterial}? Check visual texture and product title. If title mentions different material, reject.` : ''}
 
-Be strict - reject if you see any mismatch.
+Be reasonable - confirm if the item matches the color specification (including accents if mentioned).
 Answer: yes (matches) or no (mismatch)`;
   
   try {
@@ -837,7 +841,7 @@ Answer: yes (matches) or no (mismatch)`;
           ]
         }],
         max_tokens: 10,
-        temperature: 0
+        temperature: 0.2
       })
     });
     
