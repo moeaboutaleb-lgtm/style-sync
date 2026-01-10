@@ -813,9 +813,11 @@ ${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
 VERIFICATION:
 1. COLOR: Does this ${category} match the color description "${desiredColor}"?
    - Verify the exact color specification provided
+   - The specified color must be the PRIMARY/DOMINANT color (not just an accent or secondary color)
+   - If the item is multi-colored and "${desiredColor}" is only an accent, trim, or secondary color, REJECT it
+   - Example: Navy shoe with white accents → REJECT for "white", ACCEPT for "navy"
    - If the description includes accents or secondary colors (e.g., "Blue with Neon accent"), verify both the primary color and the accent details
    - The item must match the full color description, not just part of it
-   - If the item's color doesn't match the specification, reject it
 ${desiredMaterial ? `2. MATERIAL: Does this ${category} appear to be made of ${desiredMaterial}? Check the visual texture and product title. If the title mentions a different material, reject it.` : ''}
 
 This is strict verification - only confirm if the item matches the exact color specification.
@@ -865,20 +867,25 @@ async function verifyWithTogetherAI(
   category: string,
   startTime: number
 ): Promise<boolean> {
-  let prompt = `You must answer with ONLY ONE WORD: either "yes" or "no". Nothing else.
-
-QUESTION: Does this ${category} match the color "${desiredColor}"?
+  let prompt = `You are verifying a product match with strict accuracy.
 
 Product title: "${productTitle}"
+Required color: ${desiredColor}
 ${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
 
-RULES:
-- If the PRIMARY/DOMINANT color matches "${desiredColor}", answer: yes
-- If color description includes accents (e.g., "Blue with Neon accent"), the main color must match
-- Accents are bonus details, not requirements
-${desiredMaterial ? `- If material appears to be ${desiredMaterial}, answer: yes. If clearly different material in title, answer: no` : ''}
+VERIFICATION:
+1. COLOR: Does this ${category} match the color description "${desiredColor}"?
+   - Verify the exact color specification provided
+   - The specified color must be the PRIMARY/DOMINANT color (not just an accent or secondary color)
+   - If the item is multi-colored and "${desiredColor}" is only an accent, trim, or secondary color, REJECT it
+   - Example: Navy shoe with white accents → REJECT for "white", ACCEPT for "navy"
+   - If the description includes accents or secondary colors (e.g., "Blue with Neon accent"), verify both the primary color and the accent details
+   - The item must match the full color description, not just part of it
+${desiredMaterial ? `2. MATERIAL: Does this ${category} appear to be made of ${desiredMaterial}? Check the visual texture and product title. If the title mentions a different material, reject it.` : ''}
 
-CRITICAL: Reply with ONLY the word "yes" or ONLY the word "no". Do not explain. Do not add punctuation.`;
+This is strict verification - only confirm if the item matches the exact color specification.
+
+You must answer with ONLY ONE WORD: either "yes" or "no". Nothing else. No explanation. No punctuation.`;
   
   try {
     const response = await fetch("https://api.together.xyz/v1/chat/completions", {
