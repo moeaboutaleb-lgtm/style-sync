@@ -22,7 +22,6 @@ import { useTheme } from "@/hooks/useTheme";
 import { THEMES, TYPOGRAPHY, SPACING } from "@/constants/theme";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import { PremiumAvatar } from "@/components/premium";
 
 const { width } = Dimensions.get("window");
 const CARD_WIDTH = (width - 48 - 24) / 3;
@@ -97,7 +96,6 @@ export default function GenerateScreen() {
   const [generatedOutfits, setGeneratedOutfits] = useState<any[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [refreshingStyles, setRefreshingStyles] = useState<Set<string>>(new Set());
-  const [viewMode, setViewMode] = useState<'editorial' | 'avatar'>('editorial');
   
   const [showResultsModal, setShowResultsModal] = useState(false);
   const [selectedOutfitDetail, setSelectedOutfitDetail] = useState<any | null>(null);
@@ -345,29 +343,6 @@ export default function GenerateScreen() {
                   <Text style={[styles.detailTitle, { color: theme.colors.text }]}>
                     {selectedOutfitDetail.style.toUpperCase()}
                   </Text>
-                  
-                  {/* View Toggle */}
-                  <View style={[styles.viewToggle, { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)' }]}>
-                    <TouchableOpacity 
-                      onPress={() => {
-                        if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        setViewMode('editorial');
-                      }}
-                      style={[styles.toggleBtn, viewMode === 'editorial' && { backgroundColor: theme.colors.text }]}
-                    >
-                      <Ionicons name="images-outline" size={14} color={viewMode === 'editorial' ? theme.colors.textInverse : theme.colors.text} />
-                    </TouchableOpacity>
-                    <TouchableOpacity 
-                      onPress={() => {
-                        if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        setViewMode('avatar');
-                      }}
-                      style={[styles.toggleBtn, viewMode === 'avatar' && { backgroundColor: theme.colors.text }]}
-                    >
-                      <Ionicons name="person-outline" size={14} color={viewMode === 'avatar' ? theme.colors.textInverse : theme.colors.text} />
-                    </TouchableOpacity>
-                  </View>
-
                   <TouchableOpacity
                     style={styles.roundBtn}
                     onPress={() => handleRefreshStyle(selectedOutfitDetail.style)}
@@ -387,68 +362,53 @@ export default function GenerateScreen() {
                     "{selectedOutfitDetail.compatibilityReason}"
                   </Text>
 
-                  {viewMode === 'editorial' ? (
-                    <ScrollView 
-                      horizontal 
-                      showsHorizontalScrollIndicator={false} 
-                      contentContainerStyle={styles.cardsRow}
-                      decelerationRate="fast"
-                      snapToInterval={width * 0.7 + 16}
-                    >
-                      {selectedOutfitDetail.pieces.map((piece: any, idx: number) => (
-                        <View key={idx} style={[styles.detailCard, { backgroundColor: theme.colors.surfaceCard, width: width * 0.7 }]}>
-                          <View style={styles.detailImageContainer}>
-                            {piece.imageUrl ? (
-                              <Image source={{ uri: piece.imageUrl }} style={styles.detailImage} resizeMode="contain" />
-                            ) : (
-                              <Ionicons name="shirt-outline" size={60} color={theme.colors.textSecondary} />
-                            )}
-                            
-                            {(piece.color || piece.material) && (
-                              <View style={styles.aiBadgeContainer}>
-                                <LinearGradient
-                                  colors={isDark ? ['#333', '#111'] : ['#f0f0f0', '#fff']}
-                                  style={styles.aiBadge}
-                                >
-                                  <Ionicons name="sparkles-sharp" size={10} color={theme.colors.accentSecondary} />
-                                  <Text style={[styles.aiBadgeText, { color: theme.colors.text }]}>
-                                    {[piece.color, piece.material].filter(Boolean).join(" • ")}
-                                  </Text>
-                                </LinearGradient>
-                              </View>
-                            )}
-                          </View>
-
-                          <View style={styles.detailMeta}>
-                            <Text style={[styles.detailName, { color: theme.colors.text }]}>{piece.name}</Text>
-                            <View style={styles.detailRow}>
-                              <Text style={[styles.detailBrand, { color: theme.colors.textSecondary }]}>
-                                {piece.brand || (piece.isUserSelected ? "FROM WARDROBE" : "AI SUGGESTION")}
-                              </Text>
-                              {!piece.isUserSelected && piece.buyUrl && (
-                                <TouchableOpacity onPress={() => openBuyLink(piece.buyUrl)}>
-                                  <Text style={[styles.shopLink, { color: theme.colors.text }]}>SHOP ITEM</Text>
-                                </TouchableOpacity>
-                              )}
+                  <ScrollView 
+                    horizontal 
+                    showsHorizontalScrollIndicator={false} 
+                    contentContainerStyle={styles.cardsRow}
+                    decelerationRate="fast"
+                    snapToInterval={width * 0.7 + 16}
+                  >
+                    {selectedOutfitDetail.pieces.map((piece: any, idx: number) => (
+                      <View key={idx} style={[styles.detailCard, { backgroundColor: theme.colors.surfaceCard, width: width * 0.7 }]}>
+                        <View style={styles.detailImageContainer}>
+                          {piece.imageUrl ? (
+                            <Image source={{ uri: piece.imageUrl }} style={styles.detailImage} resizeMode="contain" />
+                          ) : (
+                            <Ionicons name="shirt-outline" size={60} color={theme.colors.textSecondary} />
+                          )}
+                          
+                          {(piece.color || piece.material) && (
+                            <View style={styles.aiBadgeContainer}>
+                              <LinearGradient
+                                 colors={isDark ? ['#333', '#111'] : ['#f0f0f0', '#fff']}
+                                 style={styles.aiBadge}
+                              >
+                                <Ionicons name="sparkles-sharp" size={10} color={theme.colors.accentSecondary} />
+                                <Text style={[styles.aiBadgeText, { color: theme.colors.text }]}>
+                                  {[piece.color, piece.material].filter(Boolean).join(" • ")}
+                                </Text>
+                              </LinearGradient>
                             </View>
+                          )}
+                        </View>
+
+                        <View style={styles.detailMeta}>
+                          <Text style={[styles.detailName, { color: theme.colors.text }]}>{piece.name}</Text>
+                          <View style={styles.detailRow}>
+                            <Text style={[styles.detailBrand, { color: theme.colors.textSecondary }]}>
+                              {piece.brand || (piece.isUserSelected ? "FROM WARDROBE" : "AI SUGGESTION")}
+                            </Text>
+                            {!piece.isUserSelected && piece.buyUrl && (
+                              <TouchableOpacity onPress={() => openBuyLink(piece.buyUrl)}>
+                                <Text style={[styles.shopLink, { color: theme.colors.text }]}>SHOP ITEM</Text>
+                              </TouchableOpacity>
+                            )}
                           </View>
                         </View>
-                      ))}
-                    </ScrollView>
-                  ) : (
-                    <View style={styles.avatarViewContainer}>
-                      <PremiumAvatar 
-                        gender={selectedGender}
-                        pieces={selectedOutfitDetail.pieces}
-                      />
-                      <View style={styles.avatarHint}>
-                        <Ionicons name="information-circle-outline" size={14} color={theme.colors.textSecondary} />
-                        <Text style={[styles.avatarHintText, { color: theme.colors.textSecondary }]}>
-                          SILHOUETTE VISUALIZATION BASED ON AI SPECS
-                        </Text>
                       </View>
-                    </View>
-                  )}
+                    ))}
+                  </ScrollView>
                 </ScrollView>
 
                 <View style={[styles.detailFooter, { paddingBottom: 40 }]}>
@@ -643,38 +603,4 @@ const styles = StyleSheet.create({
   detailFooter: { position: 'absolute', bottom: 0, width: '100%', paddingHorizontal: SPACING.l, paddingTop: SPACING.m },
   saveButton: { height: 56, justifyContent: 'center', alignItems: 'center', borderRadius: 2 },
   saveButtonText: { fontSize: 14, fontWeight: '700', letterSpacing: 2 },
-  
-  // View Toggle Styles
-  viewToggle: {
-    flexDirection: 'row',
-    borderRadius: 20,
-    padding: 2,
-    gap: 2,
-  },
-  toggleBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  
-  // Avatar View Styles
-  avatarViewContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: SPACING.m,
-    opacity: 0.6,
-  },
-  avatarHintText: {
-    fontSize: 9,
-    letterSpacing: 1,
-    fontWeight: '600',
-  },
 });
