@@ -15,6 +15,8 @@ const CF_ACCOUNT_ID = process.env.CF_ACCOUNT_ID;
 const CF_API_TOKEN = process.env.CF_API_TOKEN;
 const TOGETHER_API_KEY = process.env.TOGETHER_API_KEY;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+const MISTRAL_API_KEY = process.env.MISTRAL_API_KEY;
+const GEMINI_API_KEY = process.env.AI_INTEGRATIONS_GEMINI_API_KEY;
 // Claude 4 Sonnet (released May 2025) - Claude 3.5 is deprecated
 const CLAUDE_MODEL = process.env.CLAUDE_MODEL || "claude-sonnet-4-20250514";
 
@@ -41,7 +43,7 @@ function validateCategory(category: string | undefined | null): string | null {
 // Verification result with AI service attribution
 export interface VerificationResult {
   isMatch: boolean;
-  service: 'cloudflare' | 'together-ai' | 'cached' | 'none';
+  service: 'pixtral' | 'gemini' | 'cloudflare' | 'together-ai' | 'cached' | 'none';
   color: string;
   material?: string;
 }
@@ -338,18 +340,40 @@ export interface ClothingAnalysis {
 export async function analyzeClothingImage(imageBase64: string): Promise<ClothingAnalysis> {
   const startTime = Date.now();
   
-  // Try Together AI first (better quality)
+  // 1. Try Pixtral 12B first (PRIMARY - best quality/price)
+  if (MISTRAL_API_KEY) {
+    try {
+      console.log('Analyzing with Pixtral 12B...');
+      return await analyzeWithPixtral(imageBase64, startTime);
+    } catch (error: any) {
+      console.warn("Pixtral analysis failed:", error.message);
+    }
+  }
+  
+  // 2. Try Gemini 2.0 Flash (FALLBACK - fast, high quality)
+  if (GEMINI_API_KEY) {
+    try {
+      console.log('Analyzing with Gemini 2.0 Flash...');
+      return await analyzeWithGemini(imageBase64, startTime);
+    } catch (error: any) {
+      console.warn("Gemini analysis failed:", error.message);
+    }
+  }
+  
+  // 3. Try Together AI (FALLBACK 2)
   if (TOGETHER_API_KEY) {
     try {
+      console.log('Analyzing with Together AI...');
       return await analyzeWithTogetherAI(imageBase64, startTime);
     } catch (error: any) {
       console.warn("Together AI analysis failed:", error.message);
     }
   }
   
-  // Fallback to Cloudflare
+  // 4. Fallback to Cloudflare
   if (CF_ACCOUNT_ID && CF_API_TOKEN) {
     try {
+      console.log('Analyzing with Cloudflare...');
       const result = await analyzeWithCloudflare(imageBase64, startTime);
       if (result.name && result.category && result.color) {
         return result;
@@ -359,8 +383,9 @@ export async function analyzeClothingImage(imageBase64: string): Promise<Clothin
     }
   }
   
-  // Final fallback: OpenAI
+  // 5. Final fallback: OpenAI
   if (openaiDirect) {
+    console.log('Analyzing with OpenAI...');
     return await analyzeWithOpenAI(imageBase64, startTime);
   }
   
@@ -510,6 +535,212 @@ Return ONLY valid JSON in this exact format:
   } catch (error: any) {
     const responseTime = Date.now() - startTime;
     await trackMetric("cloudflare", "image_analysis", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+// ============================================
+// NEW: Pixtral 12B Image Analysis (Primary)
+// ============================================
+
+async function analyzeWithPixtral(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
+  try {
+    const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
+
+For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
+  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
+  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
+  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
+
+For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- If the item doesn't clearly fit any of these categories, return null
+- Use the exact spelling and capitalization from the list above
+
+For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
+- Surface texture and fabric feel (e.g., chunky knit, smooth leather, ribbed, distressed)
+- How it fits the body - silhouette, cut, length (e.g., oversized, cropped, tapered, high-waisted)
+- Overall style and vibe (e.g., casual, formal, sporty, streetwear, minimalist, vintage)
+- Pattern type and details if applicable (e.g., vertical stripes, bold print, solid color)
+- Notable design features (e.g., button-down, hooded, raw hem, pockets)
+- Appropriate occasions or styling context
+
+Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
+
+Required fields:
+- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
+  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
+- category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
+- color: Primary dominant color or null
+- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
+- tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
+
+Return ONLY valid JSON:
+{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}`;
+
+    const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${MISTRAL_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: "pixtral-12b-2409",
+        messages: [{
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: imageBase64 } }
+          ]
+        }],
+        max_tokens: 300,
+        temperature: 0.1
+      })
+    });
+
+    const responseTime = Date.now() - startTime;
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Pixtral API error: ${response.status} - ${errorText}`);
+    }
+
+    const result: any = await response.json();
+    const text = result.choices?.[0]?.message?.content || "";
+    
+    const jsonMatch = text.match(/\{[\s\S]*?\}/);
+    if (!jsonMatch) {
+      console.error('No JSON found in Pixtral response. Full text:', text);
+      throw new Error("No JSON in Pixtral response");
+    }
+    
+    const parsed = JSON.parse(jsonMatch[0]);
+    
+    const analysis = {
+      name: parsed.name || "Unknown Item",
+      category: validateCategory(parsed.category),
+      color: parsed.color || null,
+      materials: Array.isArray(parsed.materials) ? parsed.materials : [],
+      tags: Array.isArray(parsed.tags) ? parsed.tags : []
+    };
+    
+    console.log('Pixtral analysis result:', { name: analysis.name, category: analysis.category });
+    
+    await trackMetric("pixtral", "image_analysis", true, responseTime);
+    
+    return analysis;
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    await trackMetric("pixtral", "image_analysis", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+// ============================================
+// NEW: Gemini 2.0 Flash Image Analysis (Fallback)
+// ============================================
+
+async function analyzeWithGemini(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
+  try {
+    // Extract base64 from data URI
+    const base64Match = imageBase64.match(/^data:image\/\w+;base64,(.+)$/);
+    if (!base64Match || !base64Match[1]) {
+      throw new Error('Invalid data URI format');
+    }
+    
+    const mimeTypeMatch = imageBase64.match(/^data:(image\/\w+);base64,/);
+    const mimeType = mimeTypeMatch?.[1] || 'image/jpeg';
+    
+    const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
+
+For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
+  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
+  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
+  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
+
+For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- If the item doesn't clearly fit any of these categories, return null
+- Use the exact spelling and capitalization from the list above
+
+For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
+- Surface texture and fabric feel (e.g., chunky knit, smooth leather, ribbed, distressed)
+- How it fits the body - silhouette, cut, length (e.g., oversized, cropped, tapered, high-waisted)
+- Overall style and vibe (e.g., casual, formal, sporty, streetwear, minimalist, vintage)
+- Pattern type and details if applicable (e.g., vertical stripes, bold print, solid color)
+- Notable design features (e.g., button-down, hooded, raw hem, pockets)
+- Appropriate occasions or styling context
+
+Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
+
+Required fields:
+- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
+  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
+- category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
+- color: Primary dominant color or null
+- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
+- tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
+
+Return ONLY valid JSON:
+{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}`;
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${GEMINI_API_KEY}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              {
+                inline_data: {
+                  mime_type: mimeType,
+                  data: base64Match[1]
+                }
+              }
+            ]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 300
+          }
+        })
+      }
+    );
+
+    const responseTime = Date.now() - startTime;
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Gemini API error: ${response.status} - ${errorText}`);
+    }
+
+    const result: any = await response.json();
+    const text = result.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    
+    const jsonMatch = text.match(/\{[\s\S]*?\}/);
+    if (!jsonMatch) {
+      console.error('No JSON found in Gemini response. Full text:', text);
+      throw new Error("No JSON in Gemini response");
+    }
+    
+    const parsed = JSON.parse(jsonMatch[0]);
+    
+    const analysis = {
+      name: parsed.name || "Unknown Item",
+      category: validateCategory(parsed.category),
+      color: parsed.color || null,
+      materials: Array.isArray(parsed.materials) ? parsed.materials : [],
+      tags: Array.isArray(parsed.tags) ? parsed.tags : []
+    };
+    
+    console.log('Gemini analysis result:', { name: analysis.name, category: analysis.category });
+    
+    await trackMetric("gemini", "image_analysis", true, responseTime);
+    
+    return analysis;
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    await trackMetric("gemini", "image_analysis", false, responseTime, undefined, error.message);
     throw error;
   }
 }
@@ -735,7 +966,49 @@ export async function verifyProduct(
   const startTime = Date.now();
   let result = false;
   
-  // Try Together AI first (better quality)
+  // 1. Try Pixtral 12B first (PRIMARY - cheap, high quality)
+  if (MISTRAL_API_KEY) {
+    try {
+      console.log(`      🔍 [PIXTRAL] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
+      result = await verifyWithPixtral(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
+      
+      // Cache the result
+      await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
+      
+      console.log(`      ${result ? '✅' : '❌'} [PIXTRAL] Result: ${result ? 'MATCH' : 'NO MATCH'}`);
+      return {
+        isMatch: result,
+        service: 'pixtral',
+        color: desiredColor,
+        material: desiredMaterial
+      };
+    } catch (error: any) {
+      console.warn(`      ⚠️ [PIXTRAL] Verification failed: ${error.message}`);
+    }
+  }
+  
+  // 2. Try Gemini 2.0 Flash (FALLBACK - higher RPM limit)
+  if (GEMINI_API_KEY) {
+    try {
+      console.log(`      🔍 [GEMINI] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
+      result = await verifyWithGemini(imageUrl, desiredColor, desiredMaterial, productTitle, category, startTime);
+      
+      // Cache the result
+      await setCachedVerification(imageUrl, desiredColor, desiredMaterial, category, result);
+      
+      console.log(`      ${result ? '✅' : '❌'} [GEMINI] Result: ${result ? 'MATCH' : 'NO MATCH'}`);
+      return {
+        isMatch: result,
+        service: 'gemini',
+        color: desiredColor,
+        material: desiredMaterial
+      };
+    } catch (error: any) {
+      console.warn(`      ⚠️ [GEMINI] Verification failed: ${error.message}`);
+    }
+  }
+  
+  // 3. Try Together AI (FALLBACK 2)
   if (TOGETHER_API_KEY) {
     try {
       console.log(`      🔍 [TOGETHER AI] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
@@ -756,7 +1029,7 @@ export async function verifyProduct(
     }
   }
   
-  // Fallback to Cloudflare
+  // 4. Try Cloudflare (LAST RESORT)
   if (CF_ACCOUNT_ID && CF_API_TOKEN) {
     try {
       console.log(`      🔍 [CLOUDFLARE] Verifying color: "${desiredColor}"${desiredMaterial ? `, material: "${desiredMaterial}"` : ''}`);
@@ -787,6 +1060,184 @@ export async function verifyProduct(
     color: desiredColor,
     material: desiredMaterial
   };
+}
+
+// ============================================
+// NEW: Pixtral 12B Verification (Primary)
+// ============================================
+
+async function verifyWithPixtral(
+  imageUrl: string,
+  desiredColor: string,
+  desiredMaterial: string | undefined,
+  productTitle: string,
+  category: string,
+  startTime: number
+): Promise<boolean> {
+  const prompt = `You must answer with ONLY ONE WORD: either "yes" or "no". Nothing else.
+
+QUESTION: Does this ${category} match the color "${desiredColor}"?
+
+Product title: "${productTitle}"
+${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
+
+RULES:
+- Answer "yes" ONLY if "${desiredColor}" is the PRIMARY/DOMINANT color (not just an accent or secondary color)
+- If the item is multi-colored and "${desiredColor}" is only an accent, trim, or secondary color, answer: no
+- Example: Navy shoe with white accents → answer "no" for white, answer "yes" for navy
+- If the description includes accents (e.g., "Blue with Neon accent"), verify both the primary color and the accent details
+- The item must match the full color description, not just part of it
+${desiredMaterial ? `- If material appears to be ${desiredMaterial}, answer: yes. If clearly different material in title, answer: no` : ''}
+
+CRITICAL: Reply with ONLY the word "yes" or ONLY the word "no". Do not explain. Do not add punctuation.`;
+
+  try {
+    const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${MISTRAL_API_KEY}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: "pixtral-12b-2409",
+        messages: [{
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: imageUrl } }
+          ]
+        }],
+        max_tokens: 5,
+        temperature: 0.1
+      })
+    });
+
+    const responseTime = Date.now() - startTime;
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Pixtral API error: ${response.status} - ${errorText}`);
+    }
+
+    const result: any = await response.json();
+    const rawAnswer = result.choices?.[0]?.message?.content || "";
+    console.log(`         📝 Pixtral raw response: "${rawAnswer}"`);
+    
+    const answer = rawAnswer.toLowerCase().trim();
+    const containsYes = answer.includes("yes");
+    const containsNo = answer.includes("no");
+
+    if ((containsYes && containsNo) || (!containsYes && !containsNo)) {
+      console.log(`         ⚠️ Ambiguous response - defaulting to NO MATCH`);
+      await trackMetric("pixtral", "color_verification", true, responseTime);
+      return false;
+    }
+
+    const isMatch = containsYes;
+    console.log(`         🎯 Parsed as: ${isMatch ? 'YES (MATCH)' : 'NO (REJECT)'}`);
+    
+    await trackMetric("pixtral", "color_verification", true, responseTime);
+    return isMatch;
+    
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    console.error(`         ❌ Pixtral error: ${error.message}`);
+    await trackMetric("pixtral", "color_verification", false, responseTime, undefined, error.message);
+    throw error;
+  }
+}
+
+// ============================================
+// NEW: Gemini 2.0 Flash Verification (Fallback)
+// ============================================
+
+async function verifyWithGemini(
+  imageUrl: string,
+  desiredColor: string,
+  desiredMaterial: string | undefined,
+  productTitle: string,
+  category: string,
+  startTime: number
+): Promise<boolean> {
+  const imageData = await fetchImageAsBase64(imageUrl);
+  if (!imageData) throw new Error("Failed to fetch image");
+
+  const prompt = `You must answer with ONLY ONE WORD: either "yes" or "no". Nothing else.
+
+QUESTION: Does this ${category} match the color "${desiredColor}"?
+
+Product title: "${productTitle}"
+${desiredMaterial ? `Required material: ${desiredMaterial}` : ''}
+
+RULES:
+- Answer "yes" ONLY if "${desiredColor}" is the PRIMARY/DOMINANT color (not just an accent or secondary color)
+- If the item is multi-colored and "${desiredColor}" is only an accent, trim, or secondary color, answer: no
+- Example: Navy shoe with white accents → answer "no" for white, answer "yes" for navy
+- If the description includes accents (e.g., "Blue with Neon accent"), verify both the primary color and the accent details
+- The item must match the full color description, not just part of it
+${desiredMaterial ? `- If material appears to be ${desiredMaterial}, answer: yes. If clearly different material in title, answer: no` : ''}
+
+CRITICAL: Reply with ONLY the word "yes" or ONLY the word "no". Do not explain. Do not add punctuation.`;
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${GEMINI_API_KEY}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              {
+                inline_data: {
+                  mime_type: imageData.mimeType,
+                  data: imageData.base64
+                }
+              }
+            ]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 10
+          }
+        })
+      }
+    );
+
+    const responseTime = Date.now() - startTime;
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Gemini API error: ${response.status} - ${errorText}`);
+    }
+
+    const result: any = await response.json();
+    const rawAnswer = result.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    console.log(`         📝 Gemini raw response: "${rawAnswer}"`);
+    
+    const answer = rawAnswer.toLowerCase().trim();
+    const containsYes = answer.includes("yes");
+    const containsNo = answer.includes("no");
+
+    if ((containsYes && containsNo) || (!containsYes && !containsNo)) {
+      console.log(`         ⚠️ Ambiguous response - defaulting to NO MATCH`);
+      await trackMetric("gemini", "color_verification", true, responseTime);
+      return false;
+    }
+
+    const isMatch = containsYes;
+    console.log(`         🎯 Parsed as: ${isMatch ? 'YES (MATCH)' : 'NO (REJECT)'}`);
+    
+    await trackMetric("gemini", "color_verification", true, responseTime);
+    return isMatch;
+    
+  } catch (error: any) {
+    const responseTime = Date.now() - startTime;
+    console.error(`         ❌ Gemini error: ${error.message}`);
+    await trackMetric("gemini", "color_verification", false, responseTime, undefined, error.message);
+    throw error;
+  }
 }
 
 async function verifyWithCloudflare(
