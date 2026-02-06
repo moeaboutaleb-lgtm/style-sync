@@ -531,7 +531,7 @@ QUALITY CHECK:
 }
 
 // ============================================
-// NEW: Pixtral 12B Image Analysis (Primary)
+// NEW: Pixtral Large Image Analysis (Primary)
 // ============================================
 
 async function analyzeWithPixtral(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
@@ -589,7 +589,7 @@ QUALITY CHECK:
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "pixtral-12b-2409",
+        model: "pixtral-large-latest",
         messages: [{
           role: "user",
           content: [
