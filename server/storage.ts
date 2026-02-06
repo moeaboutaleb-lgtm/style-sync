@@ -16,6 +16,7 @@ export interface IStorage {
   toggleClothingItemSelection(id: string, userId: string): Promise<ClothingItem | undefined>;
   setClothingItemsSelection(userId: string, selectedIds: string[]): Promise<void>;
   updateClothingItemTags(id: string, userId: string, tags: string[]): Promise<ClothingItem | undefined>;
+  deleteClothingItem(id: string, userId: string): Promise<void>;
   clearAllClothingItems(userId: string): Promise<void>;
   
   // User preferences operations (per user)
@@ -161,6 +162,13 @@ export class DatabaseStorage implements IStorage {
       .returning();
     
     return updated;
+  }
+
+  async deleteClothingItem(id: string, userId: string): Promise<void> {
+    await db.delete(clothingItems).where(and(
+      eq(clothingItems.id, id),
+      eq(clothingItems.userId, userId)
+    ));
   }
 
   async clearAllClothingItems(userId: string): Promise<void> {

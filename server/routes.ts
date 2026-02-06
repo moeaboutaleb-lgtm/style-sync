@@ -1070,6 +1070,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Delete single item
+  app.delete("/api/wardrobe/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const itemId = req.params.id;
+      await storage.deleteClothingItem(itemId, userId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting clothing item:", error);
+      res.status(500).json({ error: "Failed to delete item" });
+    }
+  });
+
   // Clear all items
   app.delete("/api/wardrobe", isAuthenticated, async (req: any, res) => {
     try {

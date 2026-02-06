@@ -11,8 +11,9 @@ import {
   Platform,
   Modal,
   Linking,
+  Alert,
 } from "react-native";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAuthClient, checkAuthStatus } from "../lib/authClient";
 import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
@@ -26,10 +27,12 @@ const CATEGORIES = ["All", "Tops", "Bottoms", "Shoes", "Outerwear", "Accessories
 
 export default function WardrobeScreen() {
   const navigation = useNavigation<any>();
+  const queryClient = useQueryClient();
   const { fullTheme, isDark } = useTheme();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [activeCategory, setActiveCategory] = useState("All");
   const [selectedOutfit, setSelectedOutfit] = useState<any | null>(null);
+  const [selectedItem, setSelectedItem] = useState<any | null>(null);
   
   const client = getAuthClient();
 
@@ -48,6 +51,36 @@ export default function WardrobeScreen() {
   useEffect(() => {
     checkAuthStatus().then(setIsAuthenticated);
   }, []);
+
+  const deleteItemMutation = useMutation({
+    mutationFn: async (itemId: string) => {
+      await client.delete(`/api/wardrobe/${itemId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/wardrobe"] });
+      setSelectedItem(null);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    },
+    onError: () => {
+      Alert.alert("Error", "Failed to delete item.");
+    }
+  });
+
+  const handleDeleteItem = () => {
+    if (!selectedItem) return;
+    Alert.alert(
+      "Delete Item",
+      "Are you sure you want to remove this item from your wardrobe?",
+      [
+        { text: "Cancel", style: "cancel" },
+        { 
+          text: "Delete", 
+          style: "destructive", 
+          onPress: () => deleteItemMutation.mutate(selectedItem.id) 
+        }
+      ]
+    );
+  };
 
   const { data: items = [] } = useQuery({
     queryKey: ["/api/wardrobe"],
@@ -215,7 +248,10 @@ export default function WardrobeScreen() {
                   <TouchableOpacity 
                     key={item.id}
                     style={[styles.itemCard, { backgroundColor: colors.cardBg, borderColor: colors.cardBorder, borderWidth: isDark ? 1 : 0 }, !isDark && cardShadow]}
-                    onPress={handleHaptic}
+                    onPress={() => {
+                      handleHaptic();
+                      setSelectedItem(item);
+                    }}
                   >
                     <View style={[styles.imageContainer, { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : '#f8f8f8' }]}>
                       {item.imageUrl ? (
@@ -311,6 +347,95 @@ export default function WardrobeScreen() {
         )}
       </Modal>
 
+      <Modal visible={!!selectedItem} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSelectedItem(null)}>
+        {selectedItem && (
+          <View style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+            
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>ITEM DETAILS</Text>
+              <TouchableOpacity onPress={() => setSelectedItem(null)} style={styles.closeButton}>
+                <Ionicons name="close" size={24} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.modalScroll}>
+              
+              <View style={styles.detailImageContainerLarge}>
+                {selectedItem.imageUrl ? (
+                  <Image source={{ uri: selectedItem.imageUrl }} style={styles.detailImageLarge} resizeMode="contain" />
+                ) : (
+                  <Ionicons name="shirt-outline" size={80} color={colors.textSecondary} />
+                )}
+              </View>
+
+              <View style={styles.detailContent}>
+                <View style={styles.detailHeaderRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.detailBrand, { color: colors.accent }]}>{selectedItem.brand || "NO BRAND"}</Text>
+                    <Text style={[styles.detailItemName, { color: colors.text }]}>{selectedItem.name}</Text>
+                  </View>
+                  <View style={[styles.categoryChip, { borderColor: colors.cardBorder, borderWidth: 1 }]}>
+                    <Text style={[styles.categoryChipText, { color: colors.text }]}>{selectedItem.category}</Text>
+                  </View>
+                </View>
+
+                <View style={[styles.divider, { backgroundColor: colors.cardBorder }]} />
+
+                <View style={styles.attributesGrid}>
+                  <View style={styles.attributeCol}>
+                    <Text style={[styles.attributeLabel, { color: colors.textSecondary }]}>COLOR</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                      {selectedItem.color && (
+                        <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: selectedItem.color.toLowerCase(), borderWidth: 1, borderColor: colors.cardBorder }} />
+                      )}
+                      <Text style={[styles.attributeValue, { color: colors.text }]}>{selectedItem.color || "N/A"}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.attributeCol}>
+                    <Text style={[styles.attributeLabel, { color: colors.textSecondary }]}>MATERIAL</Text>
+                    <Text style={[styles.attributeValue, { color: colors.text, marginTop: 4 }]}>
+                      {selectedItem.materials && selectedItem.materials.length > 0 
+                        ? selectedItem.materials.join(", ") 
+                        : "N/A"}
+                    </Text>
+                  </View>
+                </View>
+
+                {selectedItem.tags && selectedItem.tags.length > 0 && (
+                  <View style={styles.tagsSection}>
+                    <Text style={[styles.attributeLabel, { color: colors.textSecondary, marginBottom: 8 }]}>TAGS</Text>
+                    <View style={styles.tagsWrap}>
+                      {selectedItem.tags.map((tag: string, idx: number) => (
+                        <View key={idx} style={[styles.tagChip, { backgroundColor: colors.cardBg, borderColor: colors.cardBorder, borderWidth: 1 }]}>
+                          <Text style={[styles.tagText, { color: colors.textSecondary }]}>#{tag}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                {selectedItem.notes && (
+                  <View style={[styles.notesBox, { backgroundColor: colors.cardBg }]}>
+                    <Text style={[styles.attributeLabel, { color: colors.textSecondary, marginBottom: 4 }]}>NOTES</Text>
+                    <Text style={[styles.notesText, { color: colors.text }]}>{selectedItem.notes}</Text>
+                  </View>
+                )}
+
+                <TouchableOpacity 
+                  style={[styles.deleteButton, { borderColor: '#ef4444', borderWidth: 1 }]} 
+                  onPress={handleDeleteItem}
+                >
+                  <Ionicons name="trash-outline" size={20} color="#ef4444" />
+                  <Text style={[styles.deleteButtonText, { color: '#ef4444' }]}>Delete Item</Text>
+                </TouchableOpacity>
+
+              </View>
+
+            </ScrollView>
+          </View>
+        )}
+      </Modal>
+
     </SafeAreaView>
   );
 }
@@ -389,4 +514,109 @@ const styles = StyleSheet.create({
   pieceRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   pieceSub: { fontSize: 10, letterSpacing: 1, textTransform: 'uppercase' },
   shopLink: { fontSize: 10, fontWeight: '700', textDecorationLine: 'underline' },
+  
+  // New Styles for Item Detail Modal
+  detailImageContainerLarge: {
+    width: '100%',
+    height: 350,
+    backgroundColor: 'rgba(0,0,0,0.02)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  detailImageLarge: {
+    width: '100%',
+    height: '100%',
+  },
+  detailContent: {
+    padding: 24,
+  },
+  detailHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 20,
+  },
+  detailBrand: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 1,
+    marginBottom: 4,
+    textTransform: 'uppercase',
+  },
+  detailItemName: {
+    fontSize: 24,
+    fontFamily: Platform.OS === 'ios' ? 'Didot' : 'serif',
+    lineHeight: 30,
+  },
+  categoryChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 100,
+  },
+  categoryChipText: {
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  divider: {
+    height: 1,
+    width: '100%',
+    marginBottom: 24,
+  },
+  attributesGrid: {
+    flexDirection: 'row',
+    marginBottom: 24,
+  },
+  attributeCol: {
+    flex: 1,
+  },
+  attributeLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+  },
+  attributeValue: {
+    fontSize: 16,
+    fontWeight: '400',
+  },
+  tagsSection: {
+    marginBottom: 24,
+  },
+  tagsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  tagChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  tagText: {
+    fontSize: 12,
+  },
+  notesBox: {
+    padding: 16,
+    borderRadius: 8,
+    marginBottom: 32,
+  },
+  notesText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  deleteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 16,
+    borderRadius: 12,
+    gap: 8,
+    marginTop: 20,
+  },
+  deleteButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
 });
