@@ -400,37 +400,51 @@ async function analyzeWithCloudflare(imageBase64: string, startTime: number): Pr
     throw new Error('Invalid image data: too short or empty');
   }
   
-  const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
+  const prompt = `You are a fashion analysis expert. Analyze the clothing item in the image and return structured data for outfit generation. Be descriptive and creative, but never invent details.
 
-For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
-  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
-  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
-  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
+Focus on the main garment only.
 
-For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
-- If the item doesn't clearly fit any of these categories, return null
-- Use the exact spelling and capitalization from the list above
+FIELDS:
 
-For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
-- Surface texture and fabric feel (e.g., chunky knit, smooth leather, ribbed, distressed)
-- How it fits the body - silhouette, cut, length (e.g., oversized, cropped, tapered, high-waisted)
-- Overall style and vibe (e.g., casual, formal, sporty, streetwear, minimalist, vintage)
-- Pattern type and details if applicable (e.g., vertical stripes, bold print, solid color)
-- Notable design features (e.g., button-down, hooded, raw hem, pockets)
-- Appropriate occasions or styling context
+name:
+- Max 7 words (concise and scannable)
+- Format: [Color] [Key Detail/Texture] [Item Type]
+- Include material/construction ONLY if it is a defining feature (e.g., "Chunky Knit Sweater", "Leather Biker Jacket").
+- Omit material for standard basic items (e.g., use "White Crew Neck T-Shirt", NOT "White Cotton Jersey T-Shirt").
+- Do NOT include brand unless clearly visible.
 
-Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
+category:
+- Choose exactly one of: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- Use exact spelling and capitalization.
+- Return null if ambiguous.
 
-Required fields:
-- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
-  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
-- category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
-- color: Primary dominant color or null
-- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
-- tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
+color:
+- Use a specific descriptive color name (e.g., "Charcoal Gray", "Olive Green", "Burgundy").
+- If multicolor, describe the dominant look (e.g., "Navy with White Stripes").
 
-Return ONLY valid JSON in this exact format:
-{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}`;
+materials:
+- Array of 0–3 material or fiber names you can reasonably infer.
+- Focus on visual fabric types (e.g., Denim, Satin, Velvet, Corduroy, Leather) if exact fiber is unclear.
+- If uncertain, return [].
+
+tags:
+- Return a comprehensive list of search-relevant attributes (aim for 5-10 tags).
+- MUST cover these angles if applicable:
+  1. Fit/Silhouette (e.g., "oversized", "slim fit")
+  2. Vibe/Occasion (e.g., "business casual", "streetwear")
+  3. Key Details (e.g., "pleated", "distressed")
+  4. Seasonality (e.g., "summer", "winter")
+- Use short lowercase phrases.
+
+OUTPUT:
+Return ONLY valid JSON with this exact shape:
+{"name":"...","category":"...","color":"...","materials":["..."],"tags":["..."]}
+
+QUALITY CHECK:
+- name is natural and descriptive
+- category is valid
+- materials are visually supported
+- tags include vibe and fit`;
 
   try {
     // Try with byte array format (Uint8Array converted to regular array)
@@ -522,37 +536,51 @@ Return ONLY valid JSON in this exact format:
 
 async function analyzeWithPixtral(imageBase64: string, startTime: number): Promise<ClothingAnalysis> {
   try {
-    const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
+    const prompt = `You are a fashion analysis expert. Analyze the clothing item in the image and return structured data for outfit generation. Be descriptive and creative, but never invent details.
 
-For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
-  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
-  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
-  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
+Focus on the main garment only.
 
-For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
-- If the item doesn't clearly fit any of these categories, return null
-- Use the exact spelling and capitalization from the list above
+FIELDS:
 
-For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
-- Surface texture and fabric feel (e.g., chunky knit, smooth leather, ribbed, distressed)
-- How it fits the body - silhouette, cut, length (e.g., oversized, cropped, tapered, high-waisted)
-- Overall style and vibe (e.g., casual, formal, sporty, streetwear, minimalist, vintage)
-- Pattern type and details if applicable (e.g., vertical stripes, bold print, solid color)
-- Notable design features (e.g., button-down, hooded, raw hem, pockets)
-- Appropriate occasions or styling context
+name:
+- Max 7 words (concise and scannable)
+- Format: [Color] [Key Detail/Texture] [Item Type]
+- Include material/construction ONLY if it is a defining feature (e.g., "Chunky Knit Sweater", "Leather Biker Jacket").
+- Omit material for standard basic items (e.g., use "White Crew Neck T-Shirt", NOT "White Cotton Jersey T-Shirt").
+- Do NOT include brand unless clearly visible.
 
-Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
+category:
+- Choose exactly one of: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- Use exact spelling and capitalization.
+- Return null if ambiguous.
 
-Required fields:
-- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
-  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
-- category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
-- color: Primary dominant color or null
-- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
-- tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
+color:
+- Use a specific descriptive color name (e.g., "Charcoal Gray", "Olive Green", "Burgundy").
+- If multicolor, describe the dominant look (e.g., "Navy with White Stripes").
 
-Return ONLY valid JSON:
-{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}`;
+materials:
+- Array of 0–3 material or fiber names you can reasonably infer.
+- Focus on visual fabric types (e.g., Denim, Satin, Velvet, Corduroy, Leather) if exact fiber is unclear.
+- If uncertain, return [].
+
+tags:
+- Return a comprehensive list of search-relevant attributes (aim for 5-10 tags).
+- MUST cover these angles if applicable:
+  1. Fit/Silhouette (e.g., "oversized", "slim fit")
+  2. Vibe/Occasion (e.g., "business casual", "streetwear")
+  3. Key Details (e.g., "pleated", "distressed")
+  4. Seasonality (e.g., "summer", "winter")
+- Use short lowercase phrases.
+
+OUTPUT:
+Return ONLY valid JSON with this exact shape:
+{"name":"...","category":"...","color":"...","materials":["..."],"tags":["..."]}
+
+QUALITY CHECK:
+- name is natural and descriptive
+- category is valid
+- materials are visually supported
+- tags include vibe and fit`;
 
     const response = await fetch("https://api.mistral.ai/v1/chat/completions", {
       method: "POST",
@@ -627,37 +655,51 @@ async function analyzeWithGemini(imageBase64: string, startTime: number): Promis
     const mimeTypeMatch = imageBase64.match(/^data:(image\/\w+);base64,/);
     const mimeType = mimeTypeMatch?.[1] || 'image/jpeg';
     
-    const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
+    const prompt = `You are a fashion analysis expert. Analyze the clothing item in the image and return structured data for outfit generation. Be descriptive and creative, but never invent details.
 
-For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
-  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
-  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
-  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
+Focus on the main garment only.
 
-For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
-- If the item doesn't clearly fit any of these categories, return null
-- Use the exact spelling and capitalization from the list above
+FIELDS:
 
-For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
-- Surface texture and fabric feel (e.g., chunky knit, smooth leather, ribbed, distressed)
-- How it fits the body - silhouette, cut, length (e.g., oversized, cropped, tapered, high-waisted)
-- Overall style and vibe (e.g., casual, formal, sporty, streetwear, minimalist, vintage)
-- Pattern type and details if applicable (e.g., vertical stripes, bold print, solid color)
-- Notable design features (e.g., button-down, hooded, raw hem, pockets)
-- Appropriate occasions or styling context
+name:
+- Max 7 words (concise and scannable)
+- Format: [Color] [Key Detail/Texture] [Item Type]
+- Include material/construction ONLY if it is a defining feature (e.g., "Chunky Knit Sweater", "Leather Biker Jacket").
+- Omit material for standard basic items (e.g., use "White Crew Neck T-Shirt", NOT "White Cotton Jersey T-Shirt").
+- Do NOT include brand unless clearly visible.
 
-Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
+category:
+- Choose exactly one of: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- Use exact spelling and capitalization.
+- Return null if ambiguous.
 
-Required fields:
-- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
-  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
-- category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
-- color: Primary dominant color or null
-- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
-- tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
+color:
+- Use a specific descriptive color name (e.g., "Charcoal Gray", "Olive Green", "Burgundy").
+- If multicolor, describe the dominant look (e.g., "Navy with White Stripes").
 
-Return ONLY valid JSON:
-{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}`;
+materials:
+- Array of 0–3 material or fiber names you can reasonably infer.
+- Focus on visual fabric types (e.g., Denim, Satin, Velvet, Corduroy, Leather) if exact fiber is unclear.
+- If uncertain, return [].
+
+tags:
+- Return a comprehensive list of search-relevant attributes (aim for 5-10 tags).
+- MUST cover these angles if applicable:
+  1. Fit/Silhouette (e.g., "oversized", "slim fit")
+  2. Vibe/Occasion (e.g., "business casual", "streetwear")
+  3. Key Details (e.g., "pleated", "distressed")
+  4. Seasonality (e.g., "summer", "winter")
+- Use short lowercase phrases.
+
+OUTPUT:
+Return ONLY valid JSON with this exact shape:
+{"name":"...","category":"...","color":"...","materials":["..."],"tags":["..."]}
+
+QUALITY CHECK:
+- name is natural and descriptive
+- category is valid
+- materials are visually supported
+- tags include vibe and fit`;
 
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent?key=${GEMINI_API_KEY}`,
@@ -727,37 +769,51 @@ async function analyzeWithTogetherAI(imageBase64: string, startTime: number): Pr
   fetch('http://127.0.0.1:7242/ingest/f184a689-4533-426d-9e44-f9d9f816a66b',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'aiService.ts:390',message:'Together AI analysis entry',data:{imageBase64Length:imageBase64?.length,hasDataUriPrefix:imageBase64?.startsWith('data:image'),hasTogetherKey:!!TOGETHER_API_KEY,startTime},timestamp:Date.now(),sessionId:'debug-session',runId:'run1',hypothesisId:'C'})}).catch(()=>{});
   // #endregion
   try {
-    const prompt = `Analyze this clothing item in extreme detail for fashion styling purposes.
+    const prompt = `You are a fashion analysis expert. Analyze the clothing item in the image and return structured data for outfit generation. Be descriptive and creative, but never invent details.
 
-For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
-  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
-  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
-  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
+Focus on the main garment only.
 
-For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
-- If the item doesn't clearly fit any of these categories, return null
-- Use the exact spelling and capitalization from the list above
+FIELDS:
 
-For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
-- Surface texture and fabric feel (e.g., chunky knit, smooth leather, ribbed, distressed)
-- How it fits the body - silhouette, cut, length (e.g., oversized, cropped, tapered, high-waisted)
-- Overall style and vibe (e.g., casual, formal, sporty, streetwear, minimalist, vintage)
-- Pattern type and details if applicable (e.g., vertical stripes, bold print, solid color)
-- Notable design features (e.g., button-down, hooded, raw hem, pockets)
-- Appropriate occasions or styling context
+name:
+- Max 7 words (concise and scannable)
+- Format: [Color] [Key Detail/Texture] [Item Type]
+- Include material/construction ONLY if it is a defining feature (e.g., "Chunky Knit Sweater", "Leather Biker Jacket").
+- Omit material for standard basic items (e.g., use "White Crew Neck T-Shirt", NOT "White Cotton Jersey T-Shirt").
+- Do NOT include brand unless clearly visible.
 
-Use descriptive terms that would help a stylist understand how this piece looks, feels, and could be styled with other garments. Include 5-10 relevant attributes.
+category:
+- Choose exactly one of: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- Use exact spelling and capitalization.
+- Return null if ambiguous.
 
-Required fields:
-- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
-  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
-- category: Exactly one of [Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses] or null
-- color: Primary dominant color or null
-- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
-- tags: Array of descriptive style attributes (5-10 terms that capture texture, fit, style, and features)
+color:
+- Use a specific descriptive color name (e.g., "Charcoal Gray", "Olive Green", "Burgundy").
+- If multicolor, describe the dominant look (e.g., "Navy with White Stripes").
 
-Return ONLY valid JSON:
-{"name": "detailed descriptive name", "category": "Tops", "color": "color", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}`;
+materials:
+- Array of 0–3 material or fiber names you can reasonably infer.
+- Focus on visual fabric types (e.g., Denim, Satin, Velvet, Corduroy, Leather) if exact fiber is unclear.
+- If uncertain, return [].
+
+tags:
+- Return a comprehensive list of search-relevant attributes (aim for 5-10 tags).
+- MUST cover these angles if applicable:
+  1. Fit/Silhouette (e.g., "oversized", "slim fit")
+  2. Vibe/Occasion (e.g., "business casual", "streetwear")
+  3. Key Details (e.g., "pleated", "distressed")
+  4. Seasonality (e.g., "summer", "winter")
+- Use short lowercase phrases.
+
+OUTPUT:
+Return ONLY valid JSON with this exact shape:
+{"name":"...","category":"...","color":"...","materials":["..."],"tags":["..."]}
+
+QUALITY CHECK:
+- name is natural and descriptive
+- category is valid
+- materials are visually supported
+- tags include vibe and fit`;
 
     const response = await fetch("https://api.together.xyz/v1/chat/completions", {
       method: "POST",
@@ -838,35 +894,51 @@ async function analyzeWithOpenAI(imageBase64: string, startTime: number): Promis
       messages: [
         { 
           role: "system", 
-          content: `You are a fashion expert that analyzes clothing images in extreme detail for styling purposes.
+          content: `You are a fashion analysis expert. Analyze the clothing item in the image and return structured data for outfit generation. Be descriptive and creative, but never invent details.
 
-For the NAME: Be VERY specific and descriptive - include color, style, pattern, FABRIC TYPE, and distinctive features.
-  * FABRIC TYPE = how it's constructed (such as Knit, Woven, Fleece, Jersey, Denim, Leather, Suede, Canvas, or any other construction method you observe)
-  * This is DIFFERENT from fiber content (Cotton, Polyester, etc.)
-  * Examples: "Navy Blue Woven Striped Button-Down Oxford Shirt" or "Black Leather High-Top Sneakers with White Sole" or "Light Gray Knit Full-Zip Hooded Sweatshirt"
+Focus on the main garment only.
 
-For the CATEGORY: Choose ONLY from this exact list: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
-- If the item doesn't clearly fit any of these categories, return null
-- Use the exact spelling and capitalization from the list above
+FIELDS:
 
-For TAGS: Describe the item's styling attributes using natural fashion language. Consider:
-- Surface texture and fabric feel
-- How it fits the body - silhouette, cut, length
-- Overall style and vibe
-- Pattern type and details
-- Notable design features
-- Appropriate occasions or styling context
+name:
+- Max 7 words (concise and scannable)
+- Format: [Color] [Key Detail/Texture] [Item Type]
+- Include material/construction ONLY if it is a defining feature (e.g., "Chunky Knit Sweater", "Leather Biker Jacket").
+- Omit material for standard basic items (e.g., use "White Crew Neck T-Shirt", NOT "White Cotton Jersey T-Shirt").
+- Do NOT include brand unless clearly visible.
 
-Include 5-10 relevant descriptive attributes that would help a stylist create outfit combinations.
+category:
+- Choose exactly one of: Tops, Bottoms, Shoes, Outerwear, Accessories, Dresses
+- Use exact spelling and capitalization.
+- Return null if ambiguous.
 
-Required fields:
-- name: Very detailed description with color, style, pattern, FABRIC TYPE, and key features
-  * FABRIC TYPE = construction/build (Knit, Woven, Fleece, Jersey, Denim, Leather, or any other you observe)
-- materials: Array of FIBER CONTENT only (Cotton, Polyester, Wool, Silk, etc.)
-- tags: Array of descriptive style attributes
+color:
+- Use a specific descriptive color name (e.g., "Charcoal Gray", "Olive Green", "Burgundy").
+- If multicolor, describe the dominant look (e.g., "Navy with White Stripes").
 
-Return ONLY valid JSON:
-{"name": "detailed descriptive name", "category": "Tops or Bottoms or Shoes or Outerwear or Accessories or Dresses or null", "color": "primary color or null", "materials": ["material1", "material2"], "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}` 
+materials:
+- Array of 0–3 material or fiber names you can reasonably infer.
+- Focus on visual fabric types (e.g., Denim, Satin, Velvet, Corduroy, Leather) if exact fiber is unclear.
+- If uncertain, return [].
+
+tags:
+- Return a comprehensive list of search-relevant attributes (aim for 5-10 tags).
+- MUST cover these angles if applicable:
+  1. Fit/Silhouette (e.g., "oversized", "slim fit")
+  2. Vibe/Occasion (e.g., "business casual", "streetwear")
+  3. Key Details (e.g., "pleated", "distressed")
+  4. Seasonality (e.g., "summer", "winter")
+- Use short lowercase phrases.
+
+OUTPUT:
+Return ONLY valid JSON with this exact shape:
+{"name":"...","category":"...","color":"...","materials":["..."],"tags":["..."]}
+
+QUALITY CHECK:
+- name is natural and descriptive
+- category is valid
+- materials are visually supported
+- tags include vibe and fit` 
         },
         {
           role: "user",
